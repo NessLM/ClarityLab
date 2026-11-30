@@ -1,4 +1,5 @@
 "use strict";
+// State bersama menyimpan File asli saat berpindah tampilan; refresh membuat state baru.
 window.claritylab = {
     file: null,
     previewUrl: null,
@@ -12,6 +13,7 @@ window.claritylab = {
         });
         document.title = editor ? "Editor — ClarityLab" : "ClarityLab — Kenali kualitas gambarmu";
         const path = editor ? "/editor" : "/";
+        // History API mengganti URL tanpa memuat dokumen baru, sehingga File tetap tersedia.
         if (push && location.pathname !== path) history.pushState({view}, "", path);
         if (focus) {
             document.getElementById(editor ? "editorTitle" : "homeTitle").focus();
@@ -27,6 +29,7 @@ document.querySelectorAll("[data-view]").forEach(link => {
     });
 });
 window.addEventListener("popstate", () => {
+    // Tombol Back/Forward menyesuaikan tampilan dengan URL, tanpa menambah riwayat lagi.
     window.claritylab.showView(location.pathname === "/editor" ? "editor" : "home");
 });
 window.claritylab.showView(location.pathname === "/editor" ? "editor" : "home", false, false);

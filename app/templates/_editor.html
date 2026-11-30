@@ -38,6 +38,26 @@
         <figure id="afterPane" hidden>
           <figcaption id="afterLabel">Sesudah</figcaption>
           <img id="resultPreview" alt="Hasil pengolahan gambar" />
+          <label id="chooseBalancedLabel" class="result-choice" hidden>
+            <input id="chooseBalanced" type="radio" name="autoResult" value="balanced" aria-label="Pilih Hasil 1" />
+            Pilih
+          </label>
+        </figure>
+        <figure id="smoothPane" hidden>
+          <figcaption>Sesudah · Hasil 2</figcaption>
+          <img id="smoothPreview" alt="Hasil 2 Auto Fix" />
+          <label id="chooseSmoothLabel" class="result-choice" hidden>
+            <input id="chooseSmooth" type="radio" name="autoResult" value="smooth" aria-label="Pilih Hasil 2" />
+            Pilih
+          </label>
+        </figure>
+        <figure id="detailPane" hidden>
+          <figcaption>Sesudah · Hasil 3</figcaption>
+          <img id="detailPreview" alt="Hasil 3 Auto Fix" />
+          <label id="chooseDetailLabel" class="result-choice" hidden>
+            <input id="chooseDetail" type="radio" name="autoResult" value="detail" aria-label="Pilih Hasil 3" />
+            Pilih
+          </label>
         </figure>
       </div>
       <div class="preview-caption">
@@ -115,7 +135,7 @@
           <div>
             <h3>Auto Fix</h3>
             <p>
-              Biarkan hasil analisis menentukan gamma, kontras, dan penajaman.
+              Bandingkan tiga hasil penajaman dan pengurangan noise.
             </p>
           </div>
           <button id="autoFix" class="button primary" type="button">
@@ -130,9 +150,11 @@
                 >Transformasi intensitas<select id="intensityMethod">
                   <option value="gamma">Gamma Transformation</option>
                   <option value="log">Logarithmic Transformation</option>
+                  <option value="lime">LIME</option>
+                  <option value="dual">DUAL</option>
                 </select></label
               >
-              <label for="gammaInput"
+              <label id="gammaField" for="gammaInput"
                 >Gamma <output id="gammaOutput" for="gammaInput">1</output
                 ><input
                   id="gammaInput"
@@ -147,25 +169,95 @@
                   gelap.</span
                 ></label
               >
-              <label for="sharpenInput"
+              <label id="illuminationGammaField" for="illuminationGammaInput" hidden>
+                Gamma iluminasi <output id="illuminationGammaOutput" for="illuminationGammaInput">0,7</output>
+                <input id="illuminationGammaInput" type="range" min="0.3" max="1" step="0.05" value="0.7" aria-describedby="illuminationHelp" disabled />
+                <span id="illuminationHelp" class="field-help">Nilai lebih tinggi mengangkat area gelap lebih kuat.</span>
+              </label>
+              <label for="brightnessInput">
+                Kecerahan <output id="brightnessOutput" for="brightnessInput">0</output>
+                <input id="brightnessInput" type="range" min="-100" max="100" step="1" value="0" aria-describedby="brightnessHelp" />
+                <span id="brightnessHelp" class="field-help">Negatif lebih gelap, positif lebih terang. 0 = netral.</span>
+              </label>
+              <label for="contrastInput">
+                Kontras <output id="contrastOutput" for="contrastInput">0</output>
+                <input id="contrastInput" type="range" min="-100" max="100" step="1" value="0" aria-describedby="contrastHelp" />
+                <span id="contrastHelp" class="field-help">Negatif mengurangi kontras, positif menambah. 0 = netral.</span>
+              </label>
+              <label for="shadowProtectionInput">
+                Perlindungan bayangan <output id="shadowProtectionOutput" for="shadowProtectionInput">0%</output>
+                <input id="shadowProtectionInput" type="range" min="0" max="100" step="5" value="0" aria-describedby="shadowProtectionHelp" />
+                <span id="shadowProtectionHelp" class="field-help">Nilai tinggi menahan perubahan pencahayaan pada area gelap. 0% = nonaktif.</span>
+              </label>
+              <label for="highlightProtectionInput">
+                Perlindungan highlight <output id="highlightProtectionOutput" for="highlightProtectionInput">0%</output>
+                <input id="highlightProtectionInput" type="range" min="0" max="100" step="5" value="0" aria-describedby="highlightProtectionHelp" />
+                <span id="highlightProtectionHelp" class="field-help">Nilai tinggi menahan perubahan pencahayaan pada area terang. 0% = nonaktif.</span>
+              </label>
+              <label for="restorationMethod">
+                Metode penajaman
+                <select id="restorationMethod">
+                  <option value="sharpen">Sharpening</option>
+                  <option value="richardson-lucy">Richardson–Lucy</option>
+                  <option value="wiener">Wiener</option>
+                  <option value="cls">CLS (Tikhonov)</option>
+                </select>
+              </label>
+              <label id="sharpenField" for="sharpenInput"
                 >Sharpening
                 <output id="sharpenOutput" for="sharpenInput">0</output
                 ><input
                   id="sharpenInput"
                   type="range"
                   min="0"
-                  max="2"
+                  max="5"
                   step="0.1"
                   value="0"
-                /><span class="field-help"
-                  >0 = tanpa penajaman. Nilai tinggi dapat mempertegas
-                  noise.</span
+                  aria-describedby="sharpenHelp"
+                /><span id="sharpenHelp" class="field-help"
+                  >0 = tanpa penajaman. Nilai tinggi dapat menimbulkan halo dan noise.</span
                 ></label
               >
+              <label id="radiusField" for="radiusInput">
+                Radius penajaman <output id="radiusOutput" for="radiusInput">2</output>
+                <input id="radiusInput" type="range" min="0.5" max="5" step="0.1" value="2" aria-describedby="radiusHelp" />
+                <span id="radiusHelp" class="field-help">Dalam piksel. Radius kecil untuk detail halus, lebih besar untuk tepi yang lembut.</span>
+              </label>
+              <label id="deblurSigmaField" for="deblurSigmaInput" hidden>
+                Sigma blur <output id="deblurSigmaOutput" for="deblurSigmaInput">1,5</output>
+                <input id="deblurSigmaInput" type="range" min="0.5" max="3" step="0.1" value="1.5" aria-describedby="deblurSigmaHelp" disabled />
+                <span id="deblurSigmaHelp" class="field-help">Dalam piksel. Nilai lebih besar untuk blur yang lebih lebar.</span>
+              </label>
+              <label id="deblurIterationsField" for="deblurIterationsInput" hidden>
+                Iterasi restorasi <output id="deblurIterationsOutput" for="deblurIterationsInput">12</output>
+                <input id="deblurIterationsInput" type="range" min="4" max="24" step="1" value="12" aria-describedby="deblurIterationsHelp" disabled />
+                <span id="deblurIterationsHelp" class="field-help">Nilai tinggi memperlama proses dan dapat menambah artefak.</span>
+              </label>
+              <label id="deblurStrengthField" for="deblurStrengthInput" hidden>
+                Kekuatan restorasi <output id="deblurStrengthOutput" for="deblurStrengthInput">85%</output>
+                <input id="deblurStrengthInput" type="range" min="0" max="100" step="5" value="85" aria-describedby="deblurStrengthHelp" disabled />
+                <span id="deblurStrengthHelp" class="field-help">Turunkan untuk membaurkan dengan gambar sebelum restorasi.</span>
+              </label>
+              <label id="deblurRegularizationField" for="deblurRegularizationInput" hidden>
+                Regularisasi <output id="deblurRegularizationOutput" for="deblurRegularizationInput">0,005</output>
+                <input id="deblurRegularizationInput" type="range" min="0.001" max="0.1" step="0.001" value="0.005" aria-describedby="deblurRegularizationHelp" disabled />
+                <span id="deblurRegularizationHelp" class="field-help">Naikkan untuk menahan noise dan halo; detail bisa lebih lembut.</span>
+              </label>
               <label class="checkbox-field" for="stretchInput"
                 ><input id="stretchInput" type="checkbox" />Contrast
                 stretching</label
               >
+              <label class="checkbox-field" for="denoiseEnabled">
+                <input id="denoiseEnabled" type="checkbox" />Kurangi noise
+              </label>
+              <label for="denoiseStrengthInput">
+                Kekuatan pengurangan noise <output id="denoiseStrengthOutput" for="denoiseStrengthInput">1,25</output>
+                <input id="denoiseStrengthInput" type="range" min="0" max="2" step="0.05" value="1.25" aria-describedby="denoiseStrengthHelp" disabled />
+                <span id="denoiseStrengthHelp" class="field-help">Nilai tinggi meredam lebih banyak noise dan dapat melembutkan tekstur.</span>
+              </label>
+              <label class="checkbox-field" for="postDenoiseInput">
+                <input id="postDenoiseInput" type="checkbox" checked disabled />Kurangi noise setelah penerangan
+              </label>
             </div>
             <p id="logHelp" class="analysis-note" hidden>
               Mengangkat area gelap. Pengaturan gamma tidak digunakan.

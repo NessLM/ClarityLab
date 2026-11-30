@@ -4,11 +4,13 @@ import numpy as np
 
 
 def analyze_quality(image):
+    """Ukur gambar asli; ambang status adalah heuristik ClarityLab untuk memilih koreksi."""
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
 
-    # 1. Analisis brightness
+    # Rata-rata intensitas menentukan apakah Auto Fix perlu mengoreksi exposure.
     brightness = float(np.mean(gray))
 
+    # Rentang 85–185 dianggap normal oleh aplikasi; ini bukan standar semua jenis foto.
     if brightness < 85:
         brightness_status = "Terlalu Gelap"
     elif brightness > 185:
@@ -16,7 +18,7 @@ def analyze_quality(image):
     else:
         brightness_status = "Normal"
 
-    # 2. Analisis contrast
+    # Simpangan baku mengukur sebaran intensitas, bukan kualitas estetika foto.
     contrast = float(np.std(gray))
 
     if contrast < 38:
@@ -24,10 +26,11 @@ def analyze_quality(image):
     else:
         contrast_status = "Cukup"
 
-    # 3. Analisis ketajaman menggunakan Laplacian
+    # Laplacian peka terhadap tepi sekaligus noise; status buram tetap perkiraan.
     laplacian = cv2.Laplacian(gray, cv2.CV_64F)
     sharpness = float(laplacian.var())
 
+    # Langit polos bisa bernilai rendah; noise justru bisa menaikkan nilai tanpa detail asli.
     if sharpness < 65:
         sharpness_status = "Berpotensi Buram"
     else:

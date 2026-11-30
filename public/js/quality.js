@@ -8,6 +8,7 @@
     const number = new Intl.NumberFormat("id-ID", {maximumFractionDigits: 2});
 
     window.claritylab.analyze = async function () {
+        // Analisis selalu memakai File asli; panel ini tidak otomatis menilai hasil PhotoFix.
         const file = this.file;
         if (!file) return;
         activeRequest?.abort();
@@ -28,6 +29,7 @@
             try { data = await response.json(); }
             catch { throw new Error(response.status === 413 ? "Ukuran upload terlalu besar. Pilih gambar maksimal 3 MB." : "Respons server tidak dapat dibaca. Coba analisis lagi."); }
             if (!response.ok || data.status !== "success") throw new Error(data.message || "Analisis gagal. Coba lagi.");
+            // Respons lama boleh tiba setelah upload baru; hanya proses aktif yang boleh tampil.
             if (controller !== activeRequest) return;
             const labels = {brightness: ["Normal"], contrast: ["Cukup"], sharpness: ["Cukup Tajam"]};
             for (const key of Object.keys(labels)) {
@@ -38,6 +40,7 @@
                 badge.dataset.warning = String(!labels[key].includes(metric.status));
             }
             const list = document.getElementById("recommendationList");
+            // textContent menampilkan pesan sebagai teks, tanpa mengeksekusi HTML dari respons.
             list.replaceChildren();
             for (const item of data.recommendations) {
                 const li = document.createElement("li");

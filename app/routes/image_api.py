@@ -31,6 +31,7 @@ def health_check():
 
 @image_api_bp.route("/quality", methods=["POST"])
 def check_quality():
+    """Kembalikan angka/status/rekomendasi gambar asli; endpoint ini tidak memperbaiki foto."""
     upload = request.files.get("image")
 
     try:
@@ -59,17 +60,20 @@ def check_quality():
 
 @image_api_bp.route("/photo-fix", methods=["POST"])
 def transform_photo():
+    """Jembatan HTTP: validasi file, panggil service, lalu kirim JPG dan metadata."""
     try:
         image = read_uploaded_image(request.files.get("image"))
         result, settings = photo_fix(image, request.form)
+        # JPG yang dikirim ini dipakai langsung untuk preview dan download di browser.
         ok, encoded = cv2.imencode(".jpg", result, [cv2.IMWRITE_JPEG_QUALITY, 90])
         if not ok:
             return jsonify(status="error", message="Hasil gambar tidak dapat dibuat. Coba lagi."), 500
-        # Keep binary responses below the planned serverless hosting payload limit.
+        # Batasi payload biner agar sesuai anggaran respons hosting yang direncanakan.
         if encoded.nbytes > 4 * 1024 * 1024:
             return jsonify(status="error", message="Hasil terlalu besar. Perkecil resolusi gambar lalu coba lagi."), 413
         response = send_file(io.BytesIO(encoded.tobytes()), mimetype="image/jpeg", as_attachment=True, download_name="claritylab-photofix.jpg", max_age=0)
         response.headers["Cache-Control"] = "no-store"
+        # Header menjelaskan parameter aktual; isi respons tetap biner gambar, bukan JSON.
         response.headers["X-PhotoFix-Settings"] = json.dumps(settings)
         return response
     except ValueError as error:

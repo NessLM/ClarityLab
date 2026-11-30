@@ -1,38 +1,147 @@
 "use strict";
 (() => {
+    // Controller menandai proses aktif; blob URL menyimpan hasil sementara di memori browser.
     let activeRequest;
-    let resultUrl;
+    let resultUrls = [];
+    let autoResults = [];
+    const autoVariants = [
+        {preset: "balanced", label: "Hasil 1", pane: "afterPane", image: "resultPreview", choice: "chooseBalanced"},
+        {preset: "smooth", label: "Hasil 2", pane: "smoothPane", image: "smoothPreview", choice: "chooseSmooth"},
+        {preset: "detail", label: "Hasil 3", pane: "detailPane", image: "detailPreview", choice: "chooseDetail"}
+    ];
     const get = id => document.getElementById(id);
     const form = get("manualFixForm");
     const documentForm = get("docuClearForm");
     const stencilForm = get("stencilForm");
     const status = get("photoFixStatus");
     const number = new Intl.NumberFormat("id-ID", {maximumFractionDigits: 2});
+    const coefficientNumber = new Intl.NumberFormat("id-ID", {maximumFractionDigits: 4});
+    const restorationNames = {"richardson-lucy": "Richardson–Lucy", wiener: "Wiener", cls: "CLS (Tikhonov)"};
 
     function clearResult() {
+        // Batalkan proses lama sebelum melepas URL agar hasilnya tidak muncul lagi setelah reset.
         activeRequest?.abort();
         activeRequest = null;
         get("autoFix").disabled = false;
         get("manualFix").disabled = false;
         get("applyDocuClear").disabled = false;
         get("applyStencil").disabled = false;
-        get("afterPane").hidden = true;
+        for (const variant of autoVariants) {
+            get(variant.pane).hidden = true;
+            get(variant.pane).classList.remove("is-selected");
+            get(variant.image).removeAttribute("src");
+            get(variant.choice).checked = false;
+            get(variant.choice + "Label").hidden = true;
+        }
         get("previewKind").textContent = "Asli";
-        get("resultPreview").removeAttribute("src");
         get("previewStage").classList.remove("has-result");
+        get("previewStage").setAttribute("aria-busy", "false");
         get("downloadResult").hidden = true;
         get("downloadResult").removeAttribute("href");
         get("appliedSettings").hidden = true;
-        if (resultUrl) URL.revokeObjectURL(resultUrl);
-        resultUrl = null;
+        // Revoke melepaskan memori hasil; File dan preview asli dikelola terpisah oleh upload.js.
+        resultUrls.forEach(url => URL.revokeObjectURL(url));
+        resultUrls = [];
+        autoResults = [];
+    }
+
+    function updateDownload(result, file, tool) {
+        // Gunakan metadata server agar nama metode/ringkasan sesuai hasil yang benar-benar dibuat.
+        const {url, settings, preset} = result;
+        const variant = autoVariants.find(item => item.preset === preset);
+        const extension = tool === "PhotoFix" ? "jpg" : "png";
+        const download = get("downloadResult");
+        download.href = url;
+        download.download = file.name.replace(/\.[^.]+$/, "") + "-" + tool.toLowerCase() +
+            (preset ? "-" + preset : "") + "." + extension;
+        download.textContent = preset ? "Download " + variant.label + " JPG" : "Download hasil " + extension.toUpperCase();
+        download.hidden = false;
+        const applied = get("appliedSettings");
+        if (tool === "StencilMaker") {
+            applied.textContent = "Threshold " + number.format(settings.threshold) + " · Negatif " + (settings.negative ? "aktif" : "nonaktif");
+        } else if (tool === "DocuClear") {
+            applied.textContent = (settings.mode === "binary" ? "Hitam-putih adaptif" : "Grayscale") + " · Pengurangan noise " + (settings.denoise ? "aktif" : "nonaktif");
+        } else {
+            let transformation = {log: "Logaritmik", lime: "LIME", dual: "DUAL"}[settings.method] || "Gamma " + number.format(settings.gamma);
+            if (settings.illumination_gamma != null) transformation += " · Gamma iluminasi " + number.format(settings.illumination_gamma);
+            let restoration = "Sharpening " + number.format(settings.sharpen) + " · Radius " + number.format(settings.radius) + " px";
+            if (settings.deblur) {
+                const deblur = settings.deblur;
+                restoration = restorationNames[deblur.method] + " · Blur σ " + number.format(deblur.sigma) + " px" +
+                    (deblur.method === "richardson-lucy" ? " · Iterasi " + number.format(deblur.iterations) :
+                        " · Regularisasi " + coefficientNumber.format(deblur.regularization)) +
+                    " · Kekuatan " + number.format(100 * (deblur.strength ?? 1)) + "%";
+            } else if (restorationNames[settings.restoration]) {
+                restoration = restorationNames[settings.restoration] + " · Tanpa perubahan";
+            }
+            const noise = settings.denoise ? "aktif (" + number.format(settings.denoise_strength ?? 1) + ")" : "nonaktif";
+            applied.textContent = (preset ? "Auto Fix · " + variant.label : "Manual Fix") + " · " +
+                transformation +
+                " · Contrast stretching " + (settings.stretch ? "aktif" : "nonaktif") +
+                " · " + restoration +
+                (preset ? "" : " · Kecerahan " + number.format(settings.brightness) + " · Kontras " + number.format(settings.contrast)) +
+                " · Pengurangan noise " + noise;
+            if (!preset && (settings.shadow_protection > 0 || settings.highlight_protection > 0)) {
+                applied.textContent += " · Perlindungan bayangan " + number.format(100 * (settings.shadow_protection ?? 0)) + "%" +
+                    " · Perlindungan highlight " + number.format(100 * (settings.highlight_protection ?? 0)) + "%";
+            }
+        }
+        applied.hidden = false;
+    }
+
+    function selectAutoResult(preset) {
+        // Hasil sudah tersedia: memilih radio hanya mengganti tautan download, tanpa proses ulang.
+        const result = autoResults.find(item => item.preset === preset);
+        if (!result) return;
+        for (const variant of autoVariants) {
+            const selected = variant.preset === preset;
+            get(variant.choice).checked = selected;
+            get(variant.pane).classList[selected ? "add" : "remove"]("is-selected");
+        }
+        updateDownload(result, window.claritylab.file, "PhotoFix");
     }
 
     function updateControls() {
-        const log = get("intensityMethod").value === "log";
-        get("gammaInput").disabled = log;
-        get("logHelp").hidden = !log;
+        // Iterasi hanya untuk RL; Wiener/CLS memakai regularisasi. Nilai kontrol tetap tersimpan.
+        const method = get("intensityMethod").value;
+        const illumination = method === "lime" || method === "dual";
+        const restoration = get("restorationMethod").value;
+        const deblur = restoration !== "sharpen";
+        get("gammaInput").disabled = method !== "gamma";
+        get("gammaField").hidden = illumination;
+        get("illuminationGammaField").hidden = !illumination;
+        get("illuminationGammaInput").disabled = !illumination;
+        get("logHelp").hidden = method !== "log";
+        for (const field of ["sharpen", "radius"]) {
+            get(field + "Field").hidden = deblur;
+            get(field + "Input").disabled = deblur;
+        }
+        for (const field of ["deblurSigma", "deblurStrength"]) {
+            get(field + "Field").hidden = !deblur;
+            get(field + "Input").disabled = !deblur;
+        }
+        for (const [field, visible] of [
+            ["deblurIterations", restoration === "richardson-lucy"],
+            ["deblurRegularization", restoration === "wiener" || restoration === "cls"]
+        ]) {
+            get(field + "Field").hidden = !visible;
+            get(field + "Input").disabled = !visible;
+        }
+        get("denoiseStrengthInput").disabled = !get("denoiseEnabled").checked;
+        get("postDenoiseInput").disabled = !get("denoiseEnabled").checked;
         get("gammaOutput").textContent = number.format(Number(get("gammaInput").value));
+        get("brightnessOutput").textContent = number.format(Number(get("brightnessInput").value));
+        get("contrastOutput").textContent = number.format(Number(get("contrastInput").value));
         get("sharpenOutput").textContent = number.format(Number(get("sharpenInput").value));
+        get("radiusOutput").textContent = number.format(Number(get("radiusInput").value));
+        for (const field of ["illuminationGamma", "deblurSigma", "deblurIterations", "denoiseStrength"]) {
+            get(field + "Output").textContent = number.format(Number(get(field + "Input").value));
+        }
+        get("deblurStrengthOutput").textContent = number.format(Number(get("deblurStrengthInput").value)) + "%";
+        for (const field of ["shadowProtection", "highlightProtection"]) {
+            get(field + "Output").textContent = number.format(Number(get(field + "Input").value)) + "%";
+        }
+        get("deblurRegularizationOutput").textContent = coefficientNumber.format(Number(get("deblurRegularizationInput").value));
         get("thresholdOutput").textContent = number.format(Number(get("thresholdInput").value));
     }
 
@@ -50,10 +159,12 @@
     };
 
     async function applyFix(mode, tool = "PhotoFix") {
+        // Semua percobaan mengirim File asli, sehingga hasil sebelumnya tidak ikut diproses lagi.
         const file = window.claritylab.file;
         if (!file) return;
         const isDocument = tool === "DocuClear";
         const isStencil = tool === "StencilMaker";
+        const isAuto = tool === "PhotoFix" && mode === "auto";
         const extension = tool === "PhotoFix" ? "jpg" : "png";
         const endpoint = {PhotoFix: "/api/photo-fix", DocuClear: "/api/docu-clear", StencilMaker: "/api/stencil-maker"}[tool];
         clearResult();
@@ -65,26 +176,44 @@
         get("applyStencil").disabled = true;
         status.dataset.state = "loading";
         status.textContent = "Memproses " + tool + "…";
-        const data = new FormData();
-        data.append("image", file);
-        if (isStencil) {
-            data.append("threshold", get("thresholdInput").value);
-            data.append("negative", String(get("negativeInput").checked));
-        } else {
-            data.append("mode", mode);
-        }
-        if (isDocument) {
-            data.append("denoise", String(get("documentDenoise").checked));
-        } else if (!isStencil && mode === "manual") {
-            data.append("method", get("intensityMethod").value);
-            data.append("gamma", get("gammaInput").value);
-            data.append("sharpen", get("sharpenInput").value);
-            data.append("stretch", String(get("stretchInput").checked));
-        }
-        let pendingUrl;
+        get("previewStage").setAttribute("aria-busy", "true");
+        const pendingUrls = [];
         let timedOut = false;
         const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, 30000);
-        try {
+
+        async function loadResult(preset) {
+            // Satu request menghasilkan satu gambar; Auto memanggil fungsi ini untuk tiga preset.
+            const data = new FormData();
+            data.append("image", file);
+            if (isStencil) {
+                data.append("threshold", get("thresholdInput").value);
+                data.append("negative", String(get("negativeInput").checked));
+            } else {
+                data.append("mode", mode);
+            }
+            if (isAuto) data.append("preset", preset);
+            if (isDocument) {
+                data.append("denoise", String(get("documentDenoise").checked));
+            } else if (!isStencil && mode === "manual") {
+                // Baca nilai secara eksplisit, termasuk checkbox noise; backend tetap memvalidasinya.
+                data.append("method", get("intensityMethod").value);
+                data.append("gamma", get("gammaInput").value);
+                data.append("brightness", get("brightnessInput").value);
+                data.append("contrast", get("contrastInput").value);
+                data.append("shadow_protection", String(Number(get("shadowProtectionInput").value) / 100));
+                data.append("highlight_protection", String(Number(get("highlightProtectionInput").value) / 100));
+                data.append("sharpen", get("sharpenInput").value);
+                data.append("radius", get("radiusInput").value);
+                data.append("stretch", String(get("stretchInput").checked));
+                data.append("illumination_gamma", get("illuminationGammaInput").value);
+                data.append("restoration", get("restorationMethod").value);
+                data.append("deblur_sigma", get("deblurSigmaInput").value);
+                data.append("deblur_iterations", get("deblurIterationsInput").value);
+                data.append("deblur_strength", String(Number(get("deblurStrengthInput").value) / 100));
+                data.append("deblur_regularization", get("deblurRegularizationInput").value);
+                data.append("denoise_strength", get("denoiseEnabled").checked ? get("denoiseStrengthInput").value : "0");
+                data.append("denoise_post", String(get("denoiseEnabled").checked && get("postDenoiseInput").checked));
+            }
             const response = await fetch(endpoint, {method: "POST", body: data, signal: controller.signal});
             if (!response.ok) {
                 let error;
@@ -94,41 +223,45 @@
             if (!response.headers.get("Content-Type")?.startsWith(extension === "png" ? "image/png" : "image/jpeg")) throw new Error("Server tidak mengirim hasil " + extension.toUpperCase() + " yang valid. Coba lagi.");
             const settings = JSON.parse(response.headers.get("X-" + tool + "-Settings"));
             const blob = await response.blob();
-            if (controller !== activeRequest) return;
-            pendingUrl = URL.createObjectURL(blob);
+            // Abort saja tidak cukup jika respons sudah selesai; cek identitas proses juga.
+            if (controller !== activeRequest || controller.signal.aborted) return null;
+            const url = URL.createObjectURL(blob);
+            pendingUrls.push(url);
             const image = new Image();
-            image.src = pendingUrl;
+            image.src = url;
             await image.decode();
-            if (controller !== activeRequest) return;
-            resultUrl = pendingUrl;
-            pendingUrl = null;
-            get("resultPreview").src = resultUrl;
+            return {url, settings, preset};
+        }
+
+        try {
+            const presets = isAuto ? autoVariants.map(item => item.preset) : [null];
+            // Tampilkan satu set utuh; pilihan radio menentukan blob preview dan download yang sama.
+            const results = await Promise.all(presets.map(loadResult));
+            if (controller !== activeRequest || controller.signal.aborted) return;
+            resultUrls = pendingUrls.splice(0);
+            get("resultPreview").src = results[0].url;
             get("resultPreview").alt = "Hasil pengolahan " + tool;
-            get("afterLabel").textContent = "Sesudah · " + tool;
-            get("previewKind").textContent = "Asli + " + tool;
+            get("afterLabel").textContent = isAuto ? "Sesudah · " + autoVariants[0].label : "Sesudah · " + tool;
+            get("previewKind").textContent = isAuto ? "Asli + 3 hasil" : "Asli + " + tool;
             get("afterPane").hidden = false;
             get("previewStage").classList.add("has-result");
-            const download = get("downloadResult");
-            download.href = resultUrl;
-            download.download = file.name.replace(/\.[^.]+$/, "") + "-" + tool.toLowerCase() + "." + extension;
-            download.textContent = "Download hasil " + extension.toUpperCase();
-            download.hidden = false;
-            const applied = get("appliedSettings");
-            if (isStencil) {
-                applied.textContent = "Threshold " + number.format(settings.threshold) + " · Negatif " + (settings.negative ? "aktif" : "nonaktif");
-            } else if (isDocument) {
-                applied.textContent = (settings.mode === "binary" ? "Hitam-putih adaptif" : "Grayscale") + " · Pengurangan noise " + (settings.denoise ? "aktif" : "nonaktif");
+            if (isAuto) {
+                autoResults = results;
+                for (const variant of autoVariants) {
+                    get(variant.image).src = results.find(item => item.preset === variant.preset).url;
+                    get(variant.pane).hidden = false;
+                    get(variant.choice + "Label").hidden = false;
+                }
+                selectAutoResult("balanced");
             } else {
-                applied.textContent = (settings.mode === "auto" ? "Auto Fix" : "Manual Fix") + " · " +
-                    (settings.method === "log" ? "Logaritmik" : "Gamma " + number.format(settings.gamma)) +
-                    " · Contrast stretching " + (settings.stretch ? "aktif" : "nonaktif") +
-                    " · Sharpening " + number.format(settings.sharpen);
+                updateDownload(results[0], file, tool);
             }
-            applied.hidden = false;
             status.dataset.state = "success";
             status.textContent = tool + " selesai.";
             get("previewStage").scrollIntoView({block: "nearest"});
         } catch (error) {
+            // Jika satu kandidat gagal, batalkan grup agar preview tidak menampilkan set parsial.
+            controller.abort();
             if (controller !== activeRequest) return;
             status.dataset.state = "error";
             status.textContent = timedOut ? "Proses terlalu lama. Coba jalankan " + tool + " lagi." :
@@ -136,9 +269,11 @@
                 tool + " belum berhasil. " + error.message;
         } finally {
             clearTimeout(timeout);
-            if (pendingUrl) URL.revokeObjectURL(pendingUrl);
+            // URL yang berhasil ditampilkan sudah dipindahkan ke resultUrls; sisanya boleh dilepas.
+            pendingUrls.forEach(url => URL.revokeObjectURL(url));
             if (controller === activeRequest) {
                 activeRequest = null;
+                get("previewStage").setAttribute("aria-busy", "false");
                 get("autoFix").disabled = false;
                 get("manualFix").disabled = false;
                 get("applyDocuClear").disabled = false;
@@ -148,8 +283,14 @@
     }
 
     get("autoFix").addEventListener("click", () => applyFix("auto"));
+    for (const variant of autoVariants) {
+        get(variant.choice).addEventListener("change", () => {
+            if (get(variant.choice).checked) selectAutoResult(variant.preset);
+        });
+    }
     form.addEventListener("submit", event => { event.preventDefault(); applyFix("manual"); });
     form.addEventListener("input", () => {
+        // Slider hanya mengubah pengaturan; pemrosesan menunggu tombol Terapkan Manual Fix.
         clearResult();
         updateControls();
         status.dataset.state = "idle";

@@ -19,8 +19,22 @@ function app() {
             reset() {
                 get("intensityMethod").value = "gamma";
                 get("gammaInput").value = "1";
+                get("brightnessInput").value = "0";
+                get("contrastInput").value = "0";
+                get("shadowProtectionInput").value = "0";
+                get("highlightProtectionInput").value = "0";
                 get("sharpenInput").value = "0";
+                get("radiusInput").value = "2";
                 get("stretchInput").checked = false;
+                get("illuminationGammaInput").value = "0.7";
+                get("restorationMethod").value = "sharpen";
+                get("deblurSigmaInput").value = "1.5";
+                get("deblurIterationsInput").value = "12";
+                get("deblurStrengthInput").value = "85";
+                get("deblurRegularizationInput").value = "0.005";
+                get("denoiseEnabled").checked = false;
+                get("denoiseStrengthInput").value = "1.25";
+                get("postDenoiseInput").checked = true;
             }
         };
     }
@@ -42,7 +56,12 @@ function app() {
         URL: {createObjectURL: file => "blob:" + file.name, revokeObjectURL: url => revoked.push(url)},
         Image: class {naturalWidth = 100; naturalHeight = 80; async decode() {if (this.src.includes("corrupt")) throw Error(); if (this.src.includes("wide")) this.naturalWidth = 2049;}},
         FormData: class {values = {}; append(key, value) {this.values[key] = value;}},
-        fetch(url, options) {return new Promise((resolve, reject) => requests.push({url, options, resolve, reject}));},
+        fetch(url, options) {
+            return new Promise((resolve, reject) => {
+                requests.push({url, options, resolve, reject});
+                options.signal?.addEventListener("abort", () => reject(Object.assign(new Error("Aborted"), {name: "AbortError"})));
+            });
+        },
         scrollTo() {}, addEventListener(type, handler) {windowEvents[type] = handler;}
     };
     context.window = context;
@@ -62,12 +81,20 @@ function app() {
             }, recommendations: [{tool: "PhotoFix", method: "Gamma Correction", message: "<img src=x onerror=alert(1)>"}]
         })
     });
-    const photoSuccess = index => requests[index].resolve({
+    const photoSuccess = (index, settings = {mode: "auto", method: "gamma", gamma: 2, stretch: false, sharpen: 0.4, radius: 1.3, denoise: false}) => requests[index].resolve({
         ok: true,
-        headers: {get: key => key === "Content-Type" ? "image/jpeg" : JSON.stringify({mode: "auto", method: "gamma", gamma: 2, stretch: false, sharpen: 0.4})},
-        blob: async () => ({name: "result.jpg"})
+        headers: {get: key => key === "Content-Type" ? "image/jpeg" : JSON.stringify({
+            ...settings, ...(settings.mode === "auto" ? {preset: requests[index].options.body.values.preset} : {})
+        })},
+        blob: async () => ({name: "result-" + index + ".jpg"})
     });
-    return {context, get, requests, revoked, upload, success, photoSuccess, windowEvents};
+    const autoSuccess = start => {
+        for (let index = start; index < start + 3; index++) {
+            const method = ["gamma", "lime", "dual"][index - start];
+            photoSuccess(index, {mode: "auto", method, gamma: method === "gamma" ? 2 : 1, stretch: false, sharpen: 0.4, radius: 1.3, denoise: true, denoise_post: true});
+        }
+    };
+    return {context, get, requests, revoked, upload, success, photoSuccess, autoSuccess, windowEvents};
 }
 
 test("upload, preview, analysis, navigation, refresh and same-file reselect", async () => {
@@ -151,37 +178,76 @@ test("PhotoFix auto and manual use original; preview and download share the resu
     a.get("autoFix").events.click();
     assert.equal(a.requests[1].url, "/api/photo-fix");
     assert.equal(a.requests[1].options.body.values.mode, "auto");
-    a.photoSuccess(1);
+    assert.equal(a.requests.length, 4);
+    assert.deepEqual(a.requests.slice(1).map(request => request.options.body.values.preset), ["balanced", "smooth", "detail"]);
+    for (const request of a.requests.slice(1)) assert.equal(request.options.body.values.image, a.context.claritylab.file);
+    a.autoSuccess(1);
     await new Promise(setImmediate);
     assert.equal(a.get("afterPane").hidden, false);
     assert.equal(a.get("resultPreview").src, a.get("downloadResult").href);
-    assert.equal(a.get("downloadResult").download, "photo-photofix.jpg");
+    assert.equal(a.get("downloadResult").download, "photo-photofix-balanced.jpg");
+    assert.equal(a.get("smoothPane").hidden, false);
+    assert.equal(a.get("detailPane").hidden, false);
+    assert.equal(a.get("chooseBalanced").checked, true);
+    a.get("chooseSmooth").checked = true;
+    a.get("chooseSmooth").events.change();
+    assert.equal(a.get("chooseBalanced").checked, false);
+    assert.equal(a.get("downloadResult").href, a.get("smoothPreview").src);
+    assert.equal(a.get("downloadResult").download, "photo-photofix-smooth.jpg");
+    assert.equal(a.requests.length, 4);
+    assert.match(a.get("appliedSettings").textContent, /Auto Fix · Hasil 2/);
+    assert.match(a.get("appliedSettings").textContent, /LIME/);
+    a.get("chooseDetail").checked = true;
+    a.get("chooseDetail").events.change();
+    assert.match(a.get("appliedSettings").textContent, /DUAL/);
+    assert.equal(a.get("downloadResult").href, a.get("detailPreview").src);
     assert.equal(a.get("imagePreview").src, "blob:photo.png");
     a.get("gammaInput").value = "1.5";
+    a.get("brightnessInput").value = "-20";
+    a.get("contrastInput").value = "30";
+    a.get("sharpenInput").value = "3";
+    a.get("radiusInput").value = "2.5";
     a.get("stretchInput").checked = true;
     a.get("manualFixForm").events.input();
+    assert.equal(a.get("brightnessOutput").textContent, "-20");
+    assert.equal(a.get("contrastOutput").textContent, "30");
+    assert.equal(a.get("radiusOutput").textContent, "2,5");
     assert.equal(a.get("downloadResult").hidden, true);
     a.get("manualFixForm").events.submit({preventDefault() {}});
-    const values = a.requests[2].options.body.values;
+    const values = a.requests[4].options.body.values;
     assert.equal(values.image, a.context.claritylab.file);
     assert.equal(values.mode, "manual");
     assert.equal(values.gamma, "1.5");
+    assert.equal(values.brightness, "-20");
+    assert.equal(values.contrast, "30");
+    assert.equal(values.sharpen, "3");
+    assert.equal(values.radius, "2.5");
     assert.equal(values.stretch, "true");
-    a.photoSuccess(2);
+    a.photoSuccess(4, {mode: "manual", method: "gamma", gamma: 1.5, stretch: true, brightness: -20, contrast: 30, sharpen: 3, radius: 2.5});
     await new Promise(setImmediate);
+    assert.match(a.get("appliedSettings").textContent, /Radius 2,5 px · Kecerahan -20 · Kontras 30/);
+    assert.equal(a.get("resultPreview").src, a.get("downloadResult").href);
+    assert.equal(a.get("downloadResult").download, "photo-photofix.jpg");
+    assert.equal(a.get("smoothPane").hidden, true);
+    assert.equal(a.get("detailPane").hidden, true);
+    assert.equal(a.get("chooseBalancedLabel").hidden, true);
     a.get("resetFix").events.click();
     assert.equal(a.get("gammaInput").value, "1");
+    assert.equal(a.get("brightnessInput").value, "0");
+    assert.equal(a.get("contrastInput").value, "0");
+    assert.equal(a.get("sharpenInput").value, "0");
+    assert.equal(a.get("radiusInput").value, "2");
     assert.equal(a.get("afterPane").hidden, true);
-    assert.ok(a.revoked.includes("blob:result.jpg"));
+    for (const index of [1, 2, 3, 4]) assert.ok(a.revoked.includes("blob:result-" + index + ".jpg"));
 });
 
 test("replacing image or changing controls cancels PhotoFix and rejects stale results", async () => {
     const a = app();
     await a.upload(); a.success(0);
     a.get("autoFix").events.click();
-    await a.upload("new.png"); a.success(2);
-    assert.equal(a.requests[1].options.signal.aborted, true);
-    a.photoSuccess(1);
+    await a.upload("new.png"); a.success(4);
+    for (const request of a.requests.slice(1, 4)) assert.equal(request.options.signal.aborted, true);
+    a.autoSuccess(1);
     await new Promise(setImmediate);
     assert.equal(a.get("afterPane").hidden, true);
     assert.equal(a.get("downloadResult").hidden, true);
@@ -189,8 +255,8 @@ test("replacing image or changing controls cancels PhotoFix and rejects stale re
     a.get("intensityMethod").value = "log";
     a.get("manualFixForm").events.input();
     assert.equal(a.get("gammaInput").disabled, true);
-    assert.equal(a.requests[3].options.signal.aborted, true);
-    a.photoSuccess(3);
+    for (const request of a.requests.slice(5, 8)) assert.equal(request.options.signal.aborted, true);
+    a.autoSuccess(5);
     await new Promise(setImmediate);
     assert.equal(a.get("afterPane").hidden, true);
 });
@@ -205,10 +271,189 @@ test("PhotoFix errors allow retry and never expose a failed download", async () 
     assert.equal(a.get("autoFix").disabled, false);
     assert.equal(a.get("downloadResult").hidden, true);
     a.get("autoFix").events.click();
-    a.requests[2].resolve({ok: false, status: 413, json: async () => {throw Error();}});
+    a.requests[4].resolve({ok: false, status: 413, json: async () => {throw Error();}});
     await new Promise(setImmediate);
     assert.match(a.get("photoFixStatus").textContent, /terlalu besar/);
-    a.get("autoFix").events.click(); a.photoSuccess(3);
+    a.get("autoFix").events.click(); a.autoSuccess(7);
     await new Promise(setImmediate);
     assert.equal(a.get("photoFixStatus").dataset.state, "success");
+});
+
+test("one failed Auto Fix alternative cancels the group and releases completed blobs", async () => {
+    const a = app();
+    await a.upload(); a.success(0);
+    a.get("autoFix").events.click();
+    a.photoSuccess(1);
+    await new Promise(setImmediate);
+    assert.equal(a.get("afterPane").hidden, true);
+    assert.equal(a.get("downloadResult").hidden, true);
+    a.requests[2].reject(new TypeError("Failed to fetch"));
+    await new Promise(setImmediate);
+    assert.equal(a.get("photoFixStatus").dataset.state, "error");
+    assert.equal(a.requests[3].options.signal.aborted, true);
+    assert.ok(a.revoked.includes("blob:result-1.jpg"));
+    assert.equal(a.get("previewStage").attributes["aria-busy"], "false");
+    assert.equal(a.get("smoothPane").hidden, true);
+    assert.equal(a.get("detailPane").hidden, true);
+});
+
+test("restoration summary follows three different methods and the selected download", async () => {
+    const a = app();
+    await a.upload(); a.success(0);
+    a.get("autoFix").events.click();
+    for (const [index, method] of ["richardson-lucy", "wiener", "cls"].entries()) {
+        a.photoSuccess(index + 1, {
+            mode: "auto", method: "gamma", gamma: 1, stretch: false, sharpen: 0, radius: 0,
+            denoise: false, deblur: {method, psf: "gaussian", sigma: 1.5,
+                ...(method === "richardson-lucy" ? {iterations: 12} : {regularization: 0.005})}
+        });
+    }
+    await new Promise(setImmediate);
+    assert.match(a.get("appliedSettings").textContent, /Richardson–Lucy · Blur σ 1,5 px · Iterasi 12/);
+    assert.doesNotMatch(a.get("appliedSettings").textContent, /Sharpening/);
+    a.get("chooseSmooth").checked = true;
+    a.get("chooseSmooth").events.change();
+    assert.match(a.get("appliedSettings").textContent, /Wiener · Blur σ 1,5 px · Regularisasi 0,005/);
+    assert.doesNotMatch(a.get("appliedSettings").textContent, /Iterasi/);
+    a.get("chooseDetail").checked = true;
+    a.get("chooseDetail").events.change();
+    assert.match(a.get("appliedSettings").textContent, /CLS \(Tikhonov\) · Blur σ 1,5 px · Regularisasi 0,005/);
+    assert.equal(a.get("downloadResult").href, a.get("detailPreview").src);
+    assert.equal(a.requests.length, 4);
+});
+
+test("Manual Fix exposes illumination, restoration, noise settings and resets to two panes", async () => {
+    const a = app();
+    await a.upload(); a.success(0);
+    a.get("intensityMethod").value = "lime";
+    a.get("illuminationGammaInput").value = "0.65";
+    a.get("restorationMethod").value = "richardson-lucy";
+    a.get("deblurSigmaInput").value = "1.8";
+    a.get("deblurIterationsInput").value = "16";
+    a.get("deblurStrengthInput").value = "70";
+    a.get("denoiseEnabled").checked = true;
+    a.get("manualFixForm").events.input();
+    assert.equal(a.get("gammaField").hidden, true);
+    assert.equal(a.get("illuminationGammaField").hidden, false);
+    assert.equal(a.get("sharpenField").hidden, true);
+    assert.equal(a.get("deblurSigmaInput").disabled, false);
+    assert.equal(a.get("denoiseStrengthInput").disabled, false);
+    a.get("manualFixForm").events.submit({preventDefault() {}});
+    const values = a.requests[1].options.body.values;
+    assert.equal(values.method, "lime");
+    assert.equal(values.illumination_gamma, "0.65");
+    assert.equal(values.restoration, "richardson-lucy");
+    assert.equal(values.deblur_sigma, "1.8");
+    assert.equal(values.deblur_iterations, "16");
+    assert.equal(values.deblur_strength, "0.7");
+    assert.equal(values.denoise_strength, "1.25");
+    assert.equal(values.denoise_post, "true");
+    a.photoSuccess(1, {mode: "manual", method: "lime", illumination_gamma: 0.65, gamma: 1, brightness: 0, contrast: 0, stretch: false, sharpen: 0, radius: 0,
+        restoration: "richardson-lucy", deblur: {method: "richardson-lucy", sigma: 1.8, iterations: 16, strength: 0.7}, denoise: true, denoise_strength: 1.25});
+    await new Promise(setImmediate);
+    assert.match(a.get("appliedSettings").textContent, /LIME · Gamma iluminasi 0,65/);
+    assert.match(a.get("appliedSettings").textContent, /Kekuatan 70%/);
+    assert.equal(a.get("smoothPane").hidden, true);
+    assert.equal(a.get("detailPane").hidden, true);
+    assert.equal(a.get("downloadResult").href, a.get("resultPreview").src);
+    a.get("resetFix").events.click();
+    assert.equal(a.get("restorationMethod").value, "sharpen");
+    assert.equal(a.get("deblurSigmaInput").disabled, true);
+    assert.equal(a.get("illuminationGammaField").hidden, true);
+    assert.equal(a.get("denoiseEnabled").checked, false);
+    assert.equal(a.get("denoiseStrengthInput").disabled, true);
+});
+
+test("Manual Fix sends independent shadow/highlight protection and resets both to zero", async () => {
+    const a = app();
+    await a.upload(); a.success(0);
+    a.get("shadowProtectionInput").value = "50";
+    a.get("highlightProtectionInput").value = "75";
+    a.get("gammaInput").value = "2";
+    a.get("manualFixForm").events.input();
+    assert.equal(a.get("shadowProtectionOutput").textContent, "50%");
+    assert.equal(a.get("highlightProtectionOutput").textContent, "75%");
+    a.get("manualFixForm").events.submit({preventDefault() {}});
+    assert.equal(a.requests[1].options.body.values.shadow_protection, "0.5");
+    assert.equal(a.requests[1].options.body.values.highlight_protection, "0.75");
+    a.photoSuccess(1, {mode: "manual", method: "gamma", gamma: 2, brightness: 0, contrast: 0,
+        stretch: false, sharpen: 0, radius: 2, shadow_protection: 0.5, highlight_protection: 0.75, denoise: false});
+    await new Promise(setImmediate);
+    assert.match(a.get("appliedSettings").textContent, /Perlindungan bayangan 50% · Perlindungan highlight 75%/);
+    assert.equal(a.get("smoothPane").hidden, true);
+    assert.equal(a.get("detailPane").hidden, true);
+    assert.equal(a.get("downloadResult").href, a.get("resultPreview").src);
+    a.get("resetFix").events.click();
+    assert.equal(a.get("shadowProtectionInput").value, "0");
+    assert.equal(a.get("highlightProtectionInput").value, "0");
+    assert.equal(a.get("shadowProtectionOutput").textContent, "0%");
+    assert.equal(a.get("highlightProtectionOutput").textContent, "0%");
+    a.get("manualFixForm").events.submit({preventDefault() {}});
+    assert.equal(a.requests[2].options.body.values.shadow_protection, "0");
+    assert.equal(a.requests[2].options.body.values.highlight_protection, "0");
+    a.photoSuccess(2, {mode: "manual", method: "gamma", gamma: 1, brightness: 0, contrast: 0,
+        stretch: false, sharpen: 0, radius: 2, shadow_protection: 0, highlight_protection: 0, denoise: false});
+    await new Promise(setImmediate);
+    assert.doesNotMatch(a.get("appliedSettings").textContent, /Perlindungan/);
+});
+
+test("Manual Fix frequency controls send regularization and hide RL iterations", async () => {
+    const a = app();
+    await a.upload(); a.success(0);
+    for (const method of ["wiener", "cls"]) {
+        a.get("restorationMethod").value = method;
+        a.get("deblurRegularizationInput").value = "0.012";
+        a.get("manualFixForm").events.input();
+        assert.equal(a.get("deblurIterationsField").hidden, true);
+        assert.equal(a.get("deblurIterationsInput").disabled, true);
+        assert.equal(a.get("deblurRegularizationField").hidden, false);
+        assert.equal(a.get("deblurRegularizationInput").disabled, false);
+        assert.equal(a.get("deblurRegularizationOutput").textContent, "0,012");
+        assert.equal(a.get("sharpenField").hidden, true);
+        a.get("manualFixForm").events.submit({preventDefault() {}});
+        const index = a.requests.length - 1;
+        assert.equal(a.requests[index].options.body.values.restoration, method);
+        assert.equal(a.requests[index].options.body.values.deblur_regularization, "0.012");
+        a.photoSuccess(index, {mode: "manual", method: "gamma", gamma: 1, brightness: 0, contrast: 0,
+            stretch: false, sharpen: 0, radius: 0, restoration: method,
+            deblur: {method, sigma: 1.5, regularization: 0.012, strength: 0.85}, denoise: false});
+        await new Promise(setImmediate);
+        assert.match(a.get("appliedSettings").textContent, /Regularisasi 0,012/);
+        assert.doesNotMatch(a.get("appliedSettings").textContent, /Iterasi|undefined/);
+        assert.equal(a.get("smoothPane").hidden, true);
+        assert.equal(a.get("downloadResult").href, a.get("resultPreview").src);
+    }
+    a.get("resetFix").events.click();
+    assert.equal(a.get("deblurRegularizationInput").value, "0.005");
+    assert.equal(a.get("deblurRegularizationInput").disabled, true);
+    assert.equal(a.get("deblurRegularizationField").hidden, true);
+});
+
+test("DocuClear and StencilMaker replace all Auto Fix alternatives with one PNG result", async () => {
+    const a = app();
+    await a.upload(); a.success(0);
+    a.get("autoFix").events.click(); a.autoSuccess(1);
+    await new Promise(setImmediate);
+    a.get("documentMode").value = "binary";
+    const cases = [
+        {form: "docuClearForm", endpoint: "/api/docu-clear", name: "docuclear", settings: {mode: "binary", denoise: false}},
+        {form: "stencilForm", endpoint: "/api/stencil-maker", name: "stencilmaker", settings: {threshold: 128, negative: false}}
+    ];
+    for (const [index, item] of cases.entries()) {
+        a.get(item.form).events.submit({preventDefault() {}});
+        const request = a.requests[4 + index];
+        assert.equal(request.url, item.endpoint);
+        request.resolve({
+            ok: true,
+            headers: {get: key => key === "Content-Type" ? "image/png" : JSON.stringify(item.settings)},
+            blob: async () => ({name: item.name + ".png"})
+        });
+        await new Promise(setImmediate);
+        assert.equal(a.get("afterPane").hidden, false);
+        assert.equal(a.get("smoothPane").hidden, true);
+        assert.equal(a.get("detailPane").hidden, true);
+        assert.equal(a.get("chooseBalancedLabel").hidden, true);
+        assert.equal(a.get("resultPreview").src, a.get("downloadResult").href);
+        assert.equal(a.get("downloadResult").download, "photo-" + item.name + ".png");
+    }
 });

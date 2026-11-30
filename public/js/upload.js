@@ -8,6 +8,7 @@
     async function upload(file) {
         if (!file) return;
         const current = ++selection;
+        // Nomor pilihan mencegah decode file lama menimpa file yang baru dipilih.
         let url;
         error.hidden = true;
         fileStatus.textContent = "Memeriksa file gambar…";
@@ -18,6 +19,7 @@
             if (!file.size) throw new Error("File gambar kosong. Silakan pilih file lain.");
             if (file.size > 3 * 1024 * 1024) throw new Error("Ukuran gambar maksimal 3 MB. Silakan pilih gambar yang lebih kecil.");
             url = URL.createObjectURL(file);
+            // Blob URL menunjuk memori browser; belum ada file yang disimpan di server.
             const image = new Image();
             image.src = url;
             try { await image.decode(); }
@@ -27,6 +29,7 @@
             }
             if (current !== selection) return;
             const state = window.claritylab;
+            // Ganti state setelah validasi selesai supaya file gagal tidak menghapus sesi sebelumnya.
             if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
             state.file = file;
             state.resetProcessing();
@@ -86,7 +89,7 @@
             upload(event.dataTransfer.files[0]);
         });
     });
-    // Prevent the browser from replacing the app when a file is dropped outside the upload area.
+    // Cegah browser membuka file sebagai halaman baru jika dijatuhkan di luar area upload.
     window.addEventListener("dragover", event => event.preventDefault());
     window.addEventListener("drop", event => event.preventDefault());
 })();
