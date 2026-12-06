@@ -1,3 +1,4 @@
+# Batas request mencakup byte gambar dan overhead multipart; isi gambar divalidasi lagi di service.
 class Config:
     MAX_IMAGE_BYTES = 3 * 1024 * 1024
     MAX_CONTENT_LENGTH = MAX_IMAGE_BYTES + 64 * 1024

@@ -1,4 +1,17 @@
+# Rekomendasi adalah pesan berdasarkan status analisis; fungsi ini tidak mengubah gambar.
 
+# Bangun pesan saran dari status kualitas yang sudah dihitung.
+#
+# Args:
+#     quality: Dictionary keluaran analyze_quality dengan status brightness,
+#         contrast, dan sharpness; struktur diasumsikan lengkap oleh pemanggil.
+#
+# Returns:
+#     List dictionary tool/method/message; berisi No Adjustment jika tak ada saran.
+#
+# Notes:
+#     Beberapa kondisi dapat menambah beberapa pesan. Fungsi tidak menjalankan
+#     koreksi, tidak memilih kandidat terbaik, dan tidak menilai kualitas hasil.
 def get_recommendations(quality):
     recommendations = []
 

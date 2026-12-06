@@ -1,11 +1,10 @@
-"""Restorasi luminansi: Richardson–Lucy, Wiener, dan CLS dengan PSF Gaussian.
-
-Model dasarnya: foto buram = konvolusi foto tajam dengan PSF + noise.
-PSF menjelaskan penyebaran satu titik cahaya; sigma menentukan lebar sebaran.
-Auto menaksir lebar Gaussian dari profil tepi; Manual memakai sigma pilihan pengguna.
-Penaksiran ini tetap terbatas pada model Gaussian, bukan blur sebenarnya yang diketahui.
-Penjelasan alur dan rumus: docs/PHOTOFIX.md.
-"""
+# Restorasi luminansi: Richardson–Lucy, Wiener, dan CLS dengan PSF Gaussian.
+#
+# Model dasarnya: foto buram = konvolusi foto tajam dengan PSF + noise.
+# PSF menjelaskan penyebaran satu titik cahaya; sigma menentukan lebar sebaran.
+# Auto menaksir lebar Gaussian dari profil tepi; Manual memakai sigma pilihan pengguna.
+# Penaksiran ini tetap terbatas pada model Gaussian, bukan blur sebenarnya yang diketahui.
+# Penjelasan alur dan rumus: docs/PHOTOFIX.md.
 
 import math
 
@@ -13,13 +12,23 @@ import cv2
 import numpy as np
 
 
+# Taksir lebar blur Gaussian dari bentuk transisi tepi yang lolos seleksi.
+#
+# Args:
+#     luminance: ndarray uint8 (H, W), luminansi asli sebelum koreksi.
+#     noise: Estimasi skala noise dalam satuan intensitas 0–255.
+#
+# Returns:
+#     Tuple (sigma, metadata): sigma dalam piksel; metadata mencatat source
+#     edge-spread/fallback dan jumlah profil diterima.
+#
+# Notes:
+#     Step * Gaussian membentuk kurva erf. Model dicocokkan dengan least squares
+#     pada kandidat sigma 0.6–2.8; amplitudo/offset intensitas disesuaikan agar
+#     pemilihan menilai bentuk transisi. Median profil dipakai jika jumlah dan
+#     konsistensinya cukup; jika tidak, sigma cadangan 1.5. Bukan estimasi motion
+#     blur atau kalibrasi PSF kamera. Tidak memodifikasi input.
 def estimate_blur_sigma(luminance, noise):
-    """Cocokkan transisi tepi dengan model step yang diburamkan Gaussian.
-
-    Profil yang tidak cukup kontras/monoton atau tidak cocok model ditolak.
-    Median beberapa profil dipakai bersama oleh RL, Wiener, dan CLS pada Auto.
-    Ini heuristik untuk foto alami, bukan pengukuran PSF kamera yang terkalibrasi.
-    """
     metadata = {"source": "fallback", "profiles": 0}
     if min(luminance.shape) < 25 or float(luminance.std()) < 3:
         return 1.5, metadata
@@ -66,6 +75,7 @@ def estimate_blur_sigma(luminance, noise):
             continue
         # Sesuaikan amplitudo/offset terang-gelap agar pemilihan sigma menilai bentuk transisinya.
         amplitude = (centered @ (profile - profile.mean())) / model_energy
+        # MSE mengukur kecocokan profil terhadap model tepi; ini bukan MSE kualitas hasil terhadap foto tajam acuan.
         errors = np.mean((centered * amplitude[:, None] + profile.mean() - profile) ** 2, axis=1)
         best = int(np.argmin(errors))
         if math.sqrt(float(errors[best])) / contrast > 0.06:
@@ -83,13 +93,25 @@ def estimate_blur_sigma(luminance, noise):
     return round(float(np.median(samples)), 1), metadata
 
 
+# Pulihkan luminansi memakai damped Richardson–Lucy dengan PSF Gaussian.
+#
+# Args:
+#     luminance: ndarray uint8 (H, W).
+#     sigma: Lebar Gaussian dalam piksel; kernel simetris dan ternormalisasi.
+#     noise: Skala noise 0–255 yang menentukan peredaman residual.
+#     iterations: Batas langkah pembaruan, dapat berhenti lebih awal.
+#     strength: Kekuatan koreksi akhir 0–1; 0 menonaktifkan restorasi.
+#
+# Returns:
+#     Tuple (result, steps): luminansi uint8 baru dan iterasi aktual; steps=0
+#     untuk efek nol, gambar terlalu kecil, atau variasi intensitas terlalu rendah.
+#
+# Notes:
+#     Pada RL dasar, estimasi diperbarui dengan rasio observed/predicted yang
+#     dikonvolusikan PSF balik. Gaussian simetris membuat kernel balik sama.
+#     Damping/clip dan _limit_restoration adalah proteksi tambahan ClarityLab,
+#     bukan jaminan konvergensi ke foto tajam asli. Input tidak dimodifikasi.
 def deblur_luminance(luminance, sigma, noise, iterations=12, strength=1):
-    """Richardson–Lucy menyesuaikan estimasi sampai hasil blur-nya mendekati input.
-
-    Input: luminansi uint8 0–255, sigma dalam piksel, perkiraan noise 0–255.
-    Output: luminansi hasil dan jumlah iterasi yang benar-benar dijalankan.
-    Damping dan pembatas tambahan di sini merupakan adaptasi ClarityLab.
-    """
     if strength == 0 or min(luminance.shape) < 3 or float(luminance.std()) < 0.5:
         return luminance.copy(), 0
     # Float 0–1 menghindari pembulatan uint8 di setiap koreksi; epsilon menghindari nol.
@@ -99,6 +121,17 @@ def deblur_luminance(luminance, sigma, noise, iterations=12, strength=1):
     size = 2 * math.ceil(3 * sigma) + 1
     kernel = cv2.getGaussianKernel(size, sigma, cv2.CV_32F)
 
+    # Terapkan PSF Gaussian separabel pada estimasi/respons koreksi RL.
+    #
+    # Args:
+    #     values: Array float 2D pada skala perhitungan solver.
+    #
+    # Returns:
+    #     Array terkonvolusi dengan bentuk values.
+    #
+    # Notes:
+    #     Closure memakai kernel dari sigma fungsi induk. Border pantulan menahan
+    #     pengaruh sambungan batas. PSF simetris membuat operator balik RL sama.
     def convolve(values):
         # Pantulan batas mencegah detail tepi muncul kembali di sisi berlawanan.
         return cv2.sepFilter2D(values, -1, kernel, kernel, borderType=cv2.BORDER_REFLECT)
@@ -125,14 +158,30 @@ def deblur_luminance(luminance, sigma, noise, iterations=12, strength=1):
     return _limit_restoration(luminance, estimate, sigma, noise, strength), steps
 
 
+# Pulihkan luminansi dengan Wiener atau CLS/Tikhonov pada domain DFT.
+#
+# Args:
+#     luminance: ndarray uint8 (H, W).
+#     sigma: Lebar PSF Gaussian dalam piksel.
+#     noise: Skala noise 0–255 untuk penaksiran koefisien otomatis.
+#     method: wiener atau cls.
+#     regularization: K/lambda positif; None memakai heuristik noise/sinyal.
+#     strength: Kekuatan koreksi akhir 0–1.
+#
+# Returns:
+#     Tuple (result, coefficient): luminansi uint8 baru dan K/lambda aktual;
+#     coefficient None jika restorasi dilewati.
+#
+# Raises:
+#     ValueError: method bukan wiener atau cls.
+#
+# Notes:
+#     Wiener: conj(H)/(|H|²+K). CLS: conj(H)/(|H|²+lambda*|P|²).
+#     H adalah DFT PSF dan P respons Laplacian. CLS menambahkan penalti perubahan
+#     spasial; koefisien tidak dicari melalui solver multiplier optimal.
+#     Padding pantulan, batas gain, komponen DC, dan pembatas akhir menahan
+#     artefak. Input tidak dimodifikasi; PSF yang salah tetap dapat merusak detail.
 def frequency_deblur(luminance, sigma, noise, method, regularization=None, strength=1):
-    """Wiener memakai rasio noise; CLS memakai penalti Laplacian pada solusi.
-
-    Filter Wiener: conj(H) / (|H|² + K).
-    Filter CLS:    conj(H) / (|H|² + lambda * |P|²).
-    H adalah DFT PSF; P adalah DFT Laplacian. K/lambda menahan penguatan noise.
-    Output kedua adalah koefisien aktual, atau None bila restorasi dilewati.
-    """
     if method not in {"wiener", "cls"}:
         raise ValueError("Restorasi frekuensi harus wiener atau cls.")
     if strength == 0 or min(luminance.shape) < 3 or float(luminance.std()) < 0.5:
@@ -186,8 +235,24 @@ def frequency_deblur(luminance, sigma, noise, method, regularization=None, stren
     return _limit_restoration(luminance, estimate, sigma, noise, strength), regularization
 
 
+# Batasi koreksi semua solver dengan kepercayaan struktur dan rentang lokal.
+#
+# Args:
+#     luminance: Luminansi acuan uint8 (H, W) sebelum restorasi.
+#     estimate: Estimasi solver float pada skala 0–1, bentuk sama.
+#     sigma: Menentukan ukuran lingkungan pembatas halo.
+#     noise: Skala noise 0–255 untuk ambang koreksi.
+#     strength: Faktor koreksi 0–1.
+#
+# Returns:
+#     Array luminansi uint8 baru; input tidak dimodifikasi.
+#
+# Notes:
+#     Selisih estimasi-acuan dikembalikan ke skala 0–255, diberi ambang dan
+#     confidence Sobel. Minimum/maksimum lokal membatasi overshoot. Kompensasi
+#     rata-rata hanya di area aktif; clipping/pembulatan membuat pelestarian
+#     mean bersifat pendekatan, bukan identitas piksel atau ukuran mutu.
 def _limit_restoration(luminance, estimate, sigma, noise, strength):
-    """Semua metode memakai pembatas noise, halo, dan drift kecerahan yang sama."""
     base = luminance.astype(np.float32)
     observed = base / 255
     guide = cv2.GaussianBlur(base, (0, 0), 0.8)

@@ -1,3 +1,4 @@
+// Modul input: validasi browser -> decode preview -> simpan File asli -> buka Editor -> panggil API analisis.
 "use strict";
 (() => {
     const input = document.getElementById("imageInput");
@@ -5,6 +6,11 @@
     const fileStatus = document.getElementById("fileStatus");
     let selection = 0;
 
+    // Validasi file browser lalu ganti state hanya setelah preview dapat didekode.
+    // @param {File|undefined} file Satu JPG/PNG hasil picker atau drop.
+    // @returns {Promise<void>} Kesalahan validasi ditampilkan tanpa membuang file aktif.
+    // Selection counter menolak decode lama; blob sementara dilepas jika tidak dipakai.
+    // Validasi browser membantu pengguna, tetapi backend tetap memvalidasi isi request.
     async function upload(file) {
         if (!file) return;
         const current = ++selection;
@@ -34,6 +40,7 @@
             state.file = file;
             state.resetProcessing();
             state.previewUrl = url;
+            // Alihkan kepemilikan URL ke state.previewUrl; finally hanya boleh melepas URL lokal yang belum diadopsi.
             url = null;
             const preview = document.getElementById("imagePreview");
             preview.src = state.previewUrl;
@@ -53,30 +60,38 @@
             error.hidden = false;
             fileStatus.textContent = "";
             error.scrollIntoView({block: "nearest"});
+        // Blok ini berjalan juga saat validasi gagal atau decode menjadi usang, sehingga URL percobaan tidak bocor.
         } finally {
             if (url) URL.revokeObjectURL(url);
         }
     }
 
+    // Semua tombol upload membuka picker yang sama; file tetap diproses lewat satu fungsi upload.
     document.querySelectorAll("[data-upload]").forEach(button => {
         button.addEventListener("click", () => input.click());
     });
+    // Kosongkan input setelah mengambil File agar pemilihan ulang nama file yang sama tetap memicu change.
     input.addEventListener("change", () => {
         const file = input.files[0];
         input.value = "";
         upload(file);
     });
     document.querySelectorAll(".drop-zone").forEach(zone => {
+        // Event drag juga muncul pada anak elemen; depth menjaga highlight zona tidak berkedip saat melintasinya.
         let depth = 0;
+        // Dragenter menandai keberadaan drag di dalam zona; preventDefault membantu menerima aksi drop.
         zone.addEventListener("dragenter", event => {
             event.preventDefault();
             depth++;
             zone.classList.add("is-dragging");
         });
+        // Dragover perlu dibatalkan agar browser mengizinkan drop, bukan menolak file pada zona.
         zone.addEventListener("dragover", event => event.preventDefault());
+        // Hapus penanda setelah keluar dari seluruh kedalaman zona, bukan setiap kali melewati anak elemen.
         zone.addEventListener("dragleave", () => {
             if (--depth <= 0) zone.classList.remove("is-dragging");
         });
+        // Drop mengakhiri state drag dan menerima tepat satu File; input yang salah tidak mengganti sesi.
         zone.addEventListener("drop", event => {
             event.preventDefault();
             depth = 0;

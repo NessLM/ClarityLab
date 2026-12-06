@@ -1,14 +1,19 @@
+// Rumus citra dijalankan Python; modul ini mengirim FormData dan menghubungkan blob hasil dengan UI.
 "use strict";
 (() => {
     // Controller menandai proses aktif; blob URL menyimpan hasil sementara di memori browser.
     let activeRequest;
     let resultUrls = [];
     let autoResults = [];
+    // Kode preset menghubungkan respons, radio, dan pane; label layar tidak menentukan metode numerik.
     const autoVariants = [
         {preset: "balanced", label: "Hasil 1", pane: "afterPane", image: "resultPreview", choice: "chooseBalanced"},
         {preset: "smooth", label: "Hasil 2", pane: "smoothPane", image: "smoothPreview", choice: "chooseSmooth"},
         {preset: "detail", label: "Hasil 3", pane: "detailPane", image: "detailPreview", choice: "chooseDetail"}
     ];
+    // Cari elemen yang menjadi kontrak antara template Editor dan modul pengolahan.
+    // @param {string} id ID elemen; pemanggil mengasumsikan template menyediakannya.
+    // @returns {HTMLElement|null} Elemen DOM asli; bukan salinan state.
     const get = id => document.getElementById(id);
     const form = get("manualFixForm");
     const documentForm = get("docuClearForm");
@@ -18,6 +23,9 @@
     const coefficientNumber = new Intl.NumberFormat("id-ID", {maximumFractionDigits: 4});
     const restorationNames = {"richardson-lucy": "Richardson–Lucy", wiener: "Wiener", cls: "CLS (Tikhonov)"};
 
+    // Batalkan pemrosesan aktif dan lepaskan seluruh hasil sementara.
+    // Efek samping: menyembunyikan hasil/download dan mencabut blob URL; File asli tetap.
+    // @returns {void}
     function clearResult() {
         // Batalkan proses lama sebelum melepas URL agar hasilnya tidak muncul lagi setelah reset.
         activeRequest?.abort();
@@ -45,6 +53,11 @@
         autoResults = [];
     }
 
+    // Sinkronkan tautan download dan ringkasan dengan hasil terpilih.
+    // @param {Object} result Blob URL, metadata backend, dan kode preset bila Auto.
+    // @param {File} file File asli sebagai dasar nama download.
+    // @param {string} tool Nama alat untuk format serta label hasil.
+    // @returns {void} Mengubah DOM; tidak melakukan request atau encoding ulang.
     function updateDownload(result, file, tool) {
         // Gunakan metadata server agar nama metode/ringkasan sesuai hasil yang benar-benar dibuat.
         const {url, settings, preset} = result;
@@ -89,6 +102,9 @@
         applied.hidden = false;
     }
 
+    // Pilih kandidat yang telah tersedia tanpa menjalankan algoritma lagi.
+    // @param {string} preset Kode balanced, smooth, atau detail.
+    // @returns {void} Mengubah pilihan radio, penanda terpilih, dan download.
     function selectAutoResult(preset) {
         // Hasil sudah tersedia: memilih radio hanya mengganti tautan download, tanpa proses ulang.
         const result = autoResults.find(item => item.preset === preset);
@@ -101,6 +117,8 @@
         updateDownload(result, window.claritylab.file, "PhotoFix");
     }
 
+    // Sinkronkan visibilitas, status disabled, dan output nilai dari form.
+    // @returns {void} Tidak mengirim request; nilai kontrol tersembunyi tetap disimpan.
     function updateControls() {
         // Iterasi hanya untuk RL; Wiener/CLS memakai regularisasi. Nilai kontrol tetap tersimpan.
         const method = get("intensityMethod").value;
@@ -145,6 +163,10 @@
         get("thresholdOutput").textContent = number.format(Number(get("thresholdInput").value));
     }
 
+    // Kembalikan seluruh alat ke pengaturan awal tanpa menghapus File asli.
+    // @returns {void} Membatalkan request, melepas hasil lama, mereset form/output, dan status.
+    // Dipanggil tombol reset serta upload baru. Enabled/disabled mengikuti keberadaan File.
+    // Tidak mengirim request pengolahan atau menghitung ulang panel kualitas.
     window.claritylab.resetProcessing = () => {
         clearResult();
         form.reset();
@@ -158,6 +180,12 @@
         status.textContent = window.claritylab.file ? "Gambar siap." : "";
     };
 
+    // Koordinasikan satu proses alat dari File asli sampai preview/download.
+    // @param {string|null} mode Mode pengolahan sesuai alat; PhotoFix auto/manual.
+    // @param {string} tool PhotoFix, DocuClear, atau StencilMaker.
+    // @returns {Promise<void>} Error ditangani sebagai status UI dan tombol diaktifkan kembali.
+    // Auto menunggu tiga hasil utuh; Manual satu hasil. Controller dan identitas request
+    // mencegah respons lama tampil. URL yang tidak dipakai dilepas pada jalur selesai/gagal.
     async function applyFix(mode, tool = "PhotoFix") {
         // Semua percobaan mengirim File asli, sehingga hasil sebelumnya tidak ikut diproses lagi.
         const file = window.claritylab.file;
@@ -177,10 +205,15 @@
         status.dataset.state = "loading";
         status.textContent = "Memproses " + tool + "…";
         get("previewStage").setAttribute("aria-busy", "true");
+        // URL baru dimiliki request sampai semua hasil diterima; URL terpilih kemudian dipindah ke resultUrls.
         const pendingUrls = [];
         let timedOut = false;
         const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, 30000);
 
+        // Kirim satu request multipart dan decode hasil sebelum diizinkan tampil.
+        // @param {string|null} preset Kode kandidat Auto, null untuk hasil tunggal.
+        // @returns {Promise<Object|null>} URL/settings/preset, atau null jika proses usang.
+        // @throws {Error} Respons gagal/tidak valid atau decode gagal; ditangani applyFix.
         async function loadResult(preset) {
             // Satu request menghasilkan satu gambar; Auto memanggil fungsi ini untuk tiga preset.
             const data = new FormData();
@@ -221,6 +254,7 @@
                 throw new Error(error?.message || (response.status === 413 ? "Ukuran gambar atau hasil terlalu besar. Perkecil gambar lalu coba lagi." : tool + " gagal. Silakan coba lagi."));
             }
             if (!response.headers.get("Content-Type")?.startsWith(extension === "png" ? "image/png" : "image/jpeg")) throw new Error("Server tidak mengirim hasil " + extension.toUpperCase() + " yang valid. Coba lagi.");
+            // Body adalah biner gambar; parameter aktual datang dari header JSON. Keduanya harus dibaca terpisah.
             const settings = JSON.parse(response.headers.get("X-" + tool + "-Settings"));
             const blob = await response.blob();
             // Abort saja tidak cukup jika respons sudah selesai; cek identitas proses juga.
@@ -238,6 +272,7 @@
             // Tampilkan satu set utuh; pilihan radio menentukan blob preview dan download yang sama.
             const results = await Promise.all(presets.map(loadResult));
             if (controller !== activeRequest || controller.signal.aborted) return;
+            // Pindahkan kepemilikan URL ke state hasil agar finally tidak mencabut preview yang berhasil tampil.
             resultUrls = pendingUrls.splice(0);
             get("resultPreview").src = results[0].url;
             get("resultPreview").alt = "Hasil pengolahan " + tool;
@@ -282,13 +317,17 @@
         }
     }
 
+    // Handler Auto memulai satu grup kandidat dari File asli; bukan menjalankan rumus langsung di browser.
     get("autoFix").addEventListener("click", () => applyFix("auto"));
     for (const variant of autoVariants) {
+        // Handler pilihan hanya mengambil kandidat siap pakai; abaikan radio yang tidak terpilih.
         get(variant.choice).addEventListener("change", () => {
             if (get(variant.choice).checked) selectAutoResult(variant.preset);
         });
     }
+    // Handler submit Manual menahan reload form lalu mengirim snapshot nilai kontrol melalui API.
     form.addEventListener("submit", event => { event.preventDefault(); applyFix("manual"); });
+    // Handler input membatalkan/menghapus hasil yang sudah tidak sesuai pengaturan baru; belum memproses ulang.
     form.addEventListener("input", () => {
         // Slider hanya mengubah pengaturan; pemrosesan menunggu tombol Terapkan Manual Fix.
         clearResult();
@@ -296,25 +335,30 @@
         status.dataset.state = "idle";
         status.textContent = "Pengaturan berubah. Terapkan Manual Fix.";
     });
+    // Submit DocuClear memakai pipeline request/preview bersama dengan mode dokumen yang dipilih.
     documentForm.addEventListener("submit", event => {
         event.preventDefault();
         applyFix(get("documentMode").value, "DocuClear");
     });
+    // Perubahan dokumen menghapus hasil bersama supaya download tidak menunjuk parameter lama.
     documentForm.addEventListener("input", () => {
         clearResult();
         status.dataset.state = "idle";
         status.textContent = "Pengaturan berubah. Terapkan DocuClear.";
     });
+    // StencilMaker mengirim threshold/negative; mode null tidak dipakai oleh endpoint stencil.
     stencilForm.addEventListener("submit", event => {
         event.preventDefault();
         applyFix(null, "StencilMaker");
     });
+    // Sinkronkan output threshold dan batalkan hasil lama; pemrosesan menunggu submit pengguna.
     stencilForm.addEventListener("input", () => {
         clearResult();
         updateControls();
         status.dataset.state = "idle";
         status.textContent = "Pengaturan berubah. Buat stencil lagi.";
     });
+    // Ketiga tombol reset berbagi handler agar state preview dan pengaturan semua alat tetap sinkron.
     get("resetFix").addEventListener("click", window.claritylab.resetProcessing);
     get("resetDocument").addEventListener("click", window.claritylab.resetProcessing);
     get("resetStencil").addEventListener("click", window.claritylab.resetProcessing);

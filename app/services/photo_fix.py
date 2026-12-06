@@ -1,9 +1,8 @@
-"""Pengatur alur PhotoFix; rumus blur ada di deblur.py, exposure gelap di low_light.py.
-
-Auto menentukan koreksi dari analisis gambar, Manual menerima pengaturan pengguna.
-Keduanya mengembalikan pasangan (gambar BGR uint8, metadata pengaturan aktual).
-Panduan membaca fungsi dan parameter: docs/PHOTOFIX.md.
-"""
+# Pengatur alur PhotoFix; rumus blur ada di deblur.py, exposure gelap di low_light.py.
+#
+# Auto menentukan koreksi dari analisis gambar, Manual menerima pengaturan pengguna.
+# Keduanya mengembalikan pasangan (gambar BGR uint8, metadata pengaturan aktual).
+# Panduan membaca fungsi dan parameter: docs/PHOTOFIX.md.
 
 import math
 
@@ -15,14 +14,38 @@ from app.services.low_light import enhance_low_light, protect_auto_exposure, pro
 from app.services.deblur import deblur_luminance, estimate_blur_sigma, frequency_deblur
 
 
+# Rentangkan interval intensitas terpilih ke rentang 0–255.
+#
+# Args:
+#     luminance: ndarray uint8 (H, W), kanal luminansi/grayscale.
+#     percentiles: Pasangan persentil bawah/atas; default (2, 98).
+#
+# Returns:
+#     Array uint8 baru dengan bentuk input; input konstan dikembalikan sebagai salinan.
+#
+# Notes:
+#     Rumus: clip((I-low)*255/(high-low), 0, 255). low/high dihitung dari
+#     persentil agar pencilan dapat diabaikan. Fungsi tidak menentukan apakah
+#     stretching diperlukan; keputusan tersebut berada pada pemanggil.
 def stretch_luminance(luminance, percentiles=(2, 98)):
-    """Petakan rentang intensitas terpilih ke 0–255; persentil menahan pencilan."""
     low, high = np.percentile(luminance, percentiles)
     if high <= low:
         return luminance.copy()
     return np.clip((luminance.astype(np.float32) - low) * 255 / (high - low), 0, 255).round().astype(np.uint8)
 
 
+# Taksir skala gangguan dari residual median filter 3x3.
+#
+# Args:
+#     luminance: ndarray uint8 (H, W).
+#
+# Returns:
+#     Float dalam satuan intensitas 0–255; bukan persentase noise.
+#
+# Notes:
+#     Estimator: 1.4826 * median(abs(I - median3(I))). Faktor ini berhubungan
+#     dengan skala simpangan absolut noise Gaussian, tetapi tekstur dan JPEG
+#     dapat menimbulkan bias pada estimasi. Nilai nol tidak membuktikan gambar bebas noise.
 def _noise_level(luminance):
     # Median menahan pengaruh tepi; residual dipakai sebagai perkiraan kasar noise.
     residual = luminance.astype(np.float32) - cv2.medianBlur(luminance, 3).astype(np.float32)
@@ -30,6 +53,20 @@ def _noise_level(luminance):
     return float(np.median(np.abs(residual))) * 1.4826
 
 
+# Redam noise luminansi dengan pencarian patch non-local means terbatas.
+#
+# Args:
+#     luminance: ndarray uint8 (H, W).
+#     noise: Estimasi skala noise dari _noise_level, satuan intensitas.
+#     strength: Faktor penguatan denoise; <=0 menonaktifkan filter.
+#     max_h: Batas atas kekuatan filter OpenCV; bukan ukuran jendela.
+#
+# Returns:
+#     Array luminansi baru; salinan input jika noise <1 atau filter dimatikan.
+#
+# Notes:
+#     h = min(max_h, max(1, 0.8*noise*strength)); patch 3x3 dan pencarian
+#     11x11 membatasi biaya tiga kandidat Auto. Denoise kuat dapat melembutkan tekstur.
 def _reduce_noise(luminance, noise, strength=1, max_h=10):
     if strength <= 0 or noise < 1:
         return luminance.copy()
@@ -39,6 +76,18 @@ def _reduce_noise(luminance, noise, strength=1, max_h=10):
     return cv2.fastNlMeansDenoising(luminance, None, h, 3, 11)
 
 
+# Redam gangguan Cr/Cb secara terpisah tanpa menajamkan warna.
+#
+# Args:
+#     color: ndarray YCrCb uint8 (H, W, 3); dimodifikasi IN-PLACE.
+#     strength: Faktor kekuatan; <=0 melewati semua kanal.
+#
+# Returns:
+#     Bool: True jika sedikitnya satu kanal warna difilter.
+#
+# Notes:
+#     Kanal Y tidak diubah. Setiap Cr/Cb hanya difilter bila estimasi noise >=1.
+#     Bilateral memperhitungkan kedekatan spasial dan nilai kanal untuk menahan tepi.
 def _reduce_chroma_noise(color, strength=1):
     changed = False
     if strength <= 0:
@@ -54,8 +103,21 @@ def _reduce_chroma_noise(color, strength=1):
     return changed
 
 
+# Pertegas detail melalui unsharp masking dengan masker noise/struktur.
+#
+# Args:
+#     luminance: ndarray uint8 (H, W).
+#     amount: Faktor penguatan detail nonnegatif.
+#     radius: Sigma Gaussian dalam piksel, bukan diameter kernel.
+#
+# Returns:
+#     Array uint8 baru dengan bentuk input.
+#
+# Notes:
+#     Detail awal D = I - Gaussian(I). Bagian setingkat noise dibuang, kemudian
+#     amount*D dibobot dengan struktur tepi. Rentang tetangga dan batas perubahan
+#     menahan halo. Ini penegasan detail, bukan pembalikan PSF atau penciptaan detail baru.
 def _sharpen_luminance(luminance, amount, radius):
-    """Unsharp masking mempertegas detail yang tersisa, tanpa model pembalikan blur."""
     base = luminance.astype(np.float32)
     detail = base - cv2.GaussianBlur(base, (0, 0), radius)
     # Penerangan bisa mengangkat noise, jadi ambang dihitung ulang sebelum sharpening.
@@ -78,9 +140,27 @@ def _sharpen_luminance(luminance, amount, radius):
     return np.clip(result, 0, 255).round().astype(np.uint8)
 
 
+# Pilih solver deblur dan batasi koreksi luminansi menurut ruang RGB.
+#
+# Args:
+#     color: ndarray YCrCb uint8; kanal Y diperbarui IN-PLACE sebagai konteks warna.
+#     luminance: ndarray uint8 (H, W) yang hendak direstorasi.
+#     sigma: Lebar PSF Gaussian dalam piksel.
+#     noise: Estimasi noise dalam satuan intensitas.
+#     iterations: Batas iterasi untuk Richardson–Lucy saja.
+#     strength: Kekuatan pembauran restorasi 0–1.
+#     method: richardson-lucy, wiener, atau cls; sudah divalidasi pemanggil.
+#     regularization: Koefisien Wiener/CLS; None meminta penaksiran otomatis.
+#
+# Returns:
+#     Tuple (luminance_result, metadata); metadata None jika solver dilewati.
+#
+# Notes:
+#     Cr/Cb tidak direstorasi. Selisih Y dibatasi oleh kanal RGB dengan ruang
+#     paling sempit agar koreksi tidak menambah clipping. Metadata membedakan
+#     iterations untuk RL dan regularization untuk Wiener/CLS.
 def _restore_luminance(color, luminance, sigma, noise, iterations=12, strength=1,
                        method="richardson-lucy", regularization=None):
-    """Hubungkan pilihan metode dengan solver, lalu batasi perubahan agar aman bagi RGB."""
     settings = {"method": method, "psf": "gaussian", "sigma": sigma, "strength": strength}
     if method == "richardson-lucy":
         restored, steps = deblur_luminance(luminance, sigma, noise, iterations, strength)
@@ -101,8 +181,27 @@ def _restore_luminance(color, luminance, sigma, noise, iterations=12, strength=1
     return result, settings if active else None
 
 
+# Jalankan satu kandidat PhotoFix dari gambar asli dan pengaturan request.
+#
+# Args:
+#     image: ndarray uint8 (H, W, 3) dalam urutan BGR, sudah divalidasi saat upload.
+#     options: Mapping seperti request.form; angka/boolean umumnya berupa teks.
+#
+# Returns:
+#     Tuple (result, settings): result adalah BGR uint8 dengan dimensi input; settings
+#     berisi parameter aktual yang dapat diserialisasi menjadi header JSON.
+#
+# Raises:
+#     ValueError: Mode, metode, nilai angka, atau pilihan boolean tidak valid.
+#
+# Notes:
+#     Auto menganalisis ulang gambar dan memilih exposure/restorasi menurut preset.
+#     Manual memvalidasi parameter, lalu menjalankan denoise, koreksi intensitas,
+#     perlindungan tonal, denoise lanjutan, dan penajaman/restorasi sesuai pilihan.
+#     Tidak menyimpan gambar ke disk dan tidak memodifikasi array image milik pemanggil.
+#     Request netral tertentu dikembalikan sebagai salinan sebelum encoding JPEG.
+#     Kelengkapan parameter: README.md bagian API PhotoFix.
 def photo_fix(image, options):
-    """Auto memilih koreksi dari analisis; Manual mengikuti nilai dari pengguna."""
     mode = options.get("mode", "auto")
     if mode not in {"auto", "manual"}:
         raise ValueError("Mode PhotoFix harus auto atau manual.")

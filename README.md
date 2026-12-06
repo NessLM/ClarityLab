@@ -1,5 +1,9 @@
 # ClarityLab
 
+Konvensi dokumentasi fungsi, efek samping, dan penjelasan rumus dijelaskan di [Standar komentar ClarityLab](docs/STANDAR_KOMENTAR.md).
+
+Untuk memahami struktur, integrasi website–Python, berkas tes, dan urutan presentasi, baca [Peta proyek dan panduan presentasi](docs/PETA_PROYEK_DAN_PRESENTASI.md). Rumus serta alur PhotoFix dijelaskan lebih lanjut di [panduan kode inti](docs/PHOTOFIX.md).
+
 Aplikasi Flask untuk memeriksa dan memperbaiki kualitas gambar dengan OpenCV dan NumPy. Tampilan Beranda dan Editor memakai HTML, CSS, dan JavaScript tanpa framework tambahan.
 
 ## Jalankan di Windows

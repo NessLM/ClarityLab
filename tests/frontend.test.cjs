@@ -4,18 +4,28 @@ const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const fs = require("node:fs");
 
+// Harness meniru DOM, fetch, dan decode gambar; bukan browser nyata atau pengolahan piksel oleh Python.
+// Buat harness frontend terisolasi dengan DOM, jaringan, dan decoder gambar tiruan.
+// @returns {Object} Context, getter elemen, antrean request, dan helper respons/upload.
+// Tidak menjalankan Python atau browser nyata; assertion menguji koordinasi UI/state.
 function app() {
     const nodes = new Map();
+    // Buat elemen tiruan dengan properti minimum yang dibaca script aplikasi.
+    // @returns {Object} Objek mutable; handler disimpan agar test dapat memicu event.
+    // Tidak meniru layout, aksesibilitas nyata, atau seluruh perilaku DOM browser.
     function element() {
         return {
             hidden: false, dataset: {}, textContent: "", value: "", files: [], children: [], events: {}, attributes: {},
             classList: {add() {}, remove() {}},
+            // Simpan handler agar test dapat memicunya langsung; tidak meniru bubbling/capture DOM.
             addEventListener(type, handler) {this.events[type] = handler;},
             setAttribute(key, value) {this.attributes[key] = value;},
             removeAttribute(key) {delete this.attributes[key];},
             append(...children) {this.children.push(...children);},
             replaceChildren() {this.children = [];},
+            // Stub ini sengaja kosong: pemanggilan tidak membuktikan fokus atau posisi scroll benar secara visual.
             focus() {}, scrollIntoView() {},
+            // Tiru default form Manual secara eksplisit; harus diselaraskan jika nilai awal template berubah.
             reset() {
                 get("intensityMethod").value = "gamma";
                 get("gammaInput").value = "1";
@@ -38,10 +48,14 @@ function app() {
             }
         };
     }
+    // Ambil/buat satu elemen tiruan per kunci agar semua modul mengakses objek state yang sama.
+    // @param {string} id ID atau kunci selector yang digunakan harness.
+    // @returns {Object} Elemen mutable tersimpan; bukan hasil pencarian HTML sungguhan.
     const get = id => {if (!nodes.has(id)) nodes.set(id, element()); return nodes.get(id);};
     const navigation = ["home", "editor"].map(view => Object.assign(element(), {dataset: {view}}));
     const uploads = [element()];
     const zones = [element()];
+    // requests merekam Promise yang belum diselesaikan, revoked merekam pelepasan URL, windowEvents menyimpan handler.
     const requests = [], revoked = [], windowEvents = {};
     const context = {
         console, Intl, AbortController, setTimeout, clearTimeout,
@@ -49,13 +63,21 @@ function app() {
         history: {pushState(state, title, path) {context.location.pathname = path;}},
         document: {
             getElementById: get, createElement: element, querySelector: get,
+            // Kembalikan kumpulan fixture sesuai selector yang dipakai aplikasi; ini bukan mesin selector CSS umum.
             querySelectorAll(selector) {
                 return selector === "[data-upload]" ? uploads : selector === ".drop-zone" ? zones : navigation;
             }
         },
+        // URL hanya string deterministik berbasis nama; pencabutan direkam agar pengelolaan hasil bisa diperiksa.
         URL: {createObjectURL: file => "blob:" + file.name, revokeObjectURL: url => revoked.push(url)},
+        // Image tiruan memicu decode gagal/dimensi besar berdasarkan nama fixture, tanpa membaca piksel nyata.
         Image: class {naturalWidth = 100; naturalHeight = 80; async decode() {if (this.src.includes("corrupt")) throw Error(); if (this.src.includes("wide")) this.naturalWidth = 2049;}},
+        // FormData menyimpan pasangan kunci/nilai agar payload diperiksa; tidak membentuk byte multipart nyata.
         FormData: class {values = {}; append(key, value) {this.values[key] = value;}},
+        // Antrikan fetch tanpa jaringan; test menentukan urutan resolve/reject, termasuk respons yang terlambat.
+        // @param {string} url Endpoint yang diminta script.
+        // @param {Object} options Method/body/signal; signal.abort menolak Promise dengan AbortError.
+        // @returns {Promise<Object>} Promise tertunda sampai test memasok respons.
         fetch(url, options) {
             return new Promise((resolve, reject) => {
                 requests.push({url, options, resolve, reject});
@@ -64,14 +86,27 @@ function app() {
         },
         scrollTo() {}, addEventListener(type, handler) {windowEvents[type] = handler;}
     };
+    // Script browser membaca window/global; alias ini membuat keduanya menunjuk konteks sandbox yang sama.
     context.window = context;
+    // Jalankan script frontend dalam sandbox Node dengan objek browser tiruan untuk memeriksa alur/state.
     vm.createContext(context);
     for (const name of ["editor", "quality", "photo-fix", "upload"]) vm.runInContext(fs.readFileSync("public/js/" + name + ".js", "utf8"), context);
+    // Picu event pemilihan File menggunakan fixture minimal.
+    // @param {string} name Nama untuk validasi ekstensi dan skenario decode tiruan.
+    // @param {number} size Ukuran byte yang dilaporkan fixture.
+    // @param {string} type MIME type yang dilaporkan fixture.
+    // @returns {Promise<void>} Menunggu giliran event loop setelah handler upload mulai.
+    // Tidak otomatis menyelesaikan request analisis; test harus memanggil success/resolve sendiri.
     async function upload(name = "photo.png", size = 100, type = "image/png") {
         get("imageInput").files = [{name, size, type}];
         get("imageInput").events.change();
         await new Promise(setImmediate);
     }
+    // Selesaikan request sebagai respons JSON analisis kualitas buatan.
+    // @param {number} index Posisi request dalam antrean, bukan nomor file atau preset.
+    // @param {number} value Nilai brightness untuk memeriksa pembaruan panel.
+    // @returns {void} Menyelesaikan Promise request yang dipilih.
+    // Pesan berisi teks mirip HTML untuk memeriksa penggunaan textContent; bukan eksekusi serangan di browser.
     const success = (index, value = 40) => requests[index].resolve({
         ok: true, json: async () => ({
             status: "success", quality: {
@@ -81,6 +116,11 @@ function app() {
             }, recommendations: [{tool: "PhotoFix", method: "Gamma Correction", message: "<img src=x onerror=alert(1)>"}]
         })
     });
+    // Selesaikan request sebagai respons PhotoFix tiruan dengan header pengaturan.
+    // @param {number} index Posisi request yang hendak diselesaikan.
+    // @param {Object} settings Parameter buatan untuk memeriksa ringkasan UI.
+    // @returns {void} Menyelesaikan Promise dengan header dan objek blob tiruan.
+    // Blob hanya memiliki nama untuk object URL; tidak mengandung JPEG nyata atau hasil algoritma Python.
     const photoSuccess = (index, settings = {mode: "auto", method: "gamma", gamma: 2, stretch: false, sharpen: 0.4, radius: 1.3, denoise: false}) => requests[index].resolve({
         ok: true,
         headers: {get: key => key === "Content-Type" ? "image/jpeg" : JSON.stringify({
@@ -88,6 +128,10 @@ function app() {
         })},
         blob: async () => ({name: "result-" + index + ".jpg"})
     });
+    // Selesaikan tiga request berurutan sebagai satu set hasil Auto.
+    // @param {number} start Indeks request pertama dari grup tiga kandidat.
+    // @returns {void} Memanggil photoSuccess untuk tiap kandidat.
+    // Pemetaan metode adalah data fixture untuk UI, bukan validasi keputusan Auto backend.
     const autoSuccess = start => {
         for (let index = start; index < start + 3; index++) {
             const method = ["gamma", "lime", "dual"][index - start];
@@ -97,6 +141,7 @@ function app() {
     return {context, get, requests, revoked, upload, success, photoSuccess, autoSuccess, windowEvents};
 }
 
+// Tujuan skenario: Periksa siklus File dan state ketika upload, pindah halaman, dan memilih ulang file yang sama.
 test("upload, preview, analysis, navigation, refresh and same-file reselect", async () => {
     const a = app();
     assert.equal(a.get("editorView").hidden, true);
@@ -124,6 +169,7 @@ test("upload, preview, analysis, navigation, refresh and same-file reselect", as
     assert.equal(app().context.claritylab.file, null);
 });
 
+// Tujuan skenario: Input yang ditolak browser tidak boleh mengganti sesi aktif atau mengirim request pengolahan.
 test("invalid files preserve the current image and do not reach the API", async () => {
     const a = app();
     await a.upload();
@@ -141,6 +187,7 @@ test("invalid files preserve the current image and do not reach the API", async 
     assert.ok(a.revoked.includes("blob:wide.png"));
 });
 
+// Tujuan skenario: Simulasikan respons terlambat untuk memastikan hanya analisis gambar aktif yang tampil.
 test("new image cancels older analysis; late response cannot overwrite new report", async () => {
     const a = app();
     await a.upload("first.png");
@@ -153,6 +200,7 @@ test("new image cancels older analysis; late response cannot overwrite new repor
     assert.equal(a.get("brightnessValue").textContent, "90");
 });
 
+// Tujuan skenario: Pisahkan error jaringan dari respons tidak terbaca; keduanya perlu memberi retry tanpa membuang File.
 test("network and non-JSON errors provide retry without losing the image", async () => {
     const a = app();
     await a.upload();
@@ -171,6 +219,7 @@ test("network and non-JSON errors provide retry without losing the image", async
     assert.equal(a.get(".analysis-panel").attributes["aria-busy"], "false");
 });
 
+// Tujuan skenario: Periksa payload File asli, pergantian empat/dua preview, dan kesamaan blob untuk tampilan/download.
 test("PhotoFix auto and manual use original; preview and download share the result", async () => {
     const a = app();
     await a.upload(); a.success(0);
@@ -241,6 +290,7 @@ test("PhotoFix auto and manual use original; preview and download share the resu
     for (const index of [1, 2, 3, 4]) assert.ok(a.revoked.includes("blob:result-" + index + ".jpg"));
 });
 
+// Tujuan skenario: Perubahan state harus membatalkan proses lama agar responsnya tidak menghidupkan hasil yang sudah dibuang.
 test("replacing image or changing controls cancels PhotoFix and rejects stale results", async () => {
     const a = app();
     await a.upload(); a.success(0);
@@ -261,6 +311,7 @@ test("replacing image or changing controls cancels PhotoFix and rejects stale re
     assert.equal(a.get("afterPane").hidden, true);
 });
 
+// Tujuan skenario: Respons gagal tidak boleh menghasilkan tautan unduhan; tombol proses harus bisa digunakan lagi.
 test("PhotoFix errors allow retry and never expose a failed download", async () => {
     const a = app();
     await a.upload(); a.success(0);
@@ -279,6 +330,7 @@ test("PhotoFix errors allow retry and never expose a failed download", async () 
     assert.equal(a.get("photoFixStatus").dataset.state, "success");
 });
 
+// Tujuan skenario: Auto bersifat satu set: kegagalan satu kandidat membatalkan sisanya dan melepas URL sementara.
 test("one failed Auto Fix alternative cancels the group and releases completed blobs", async () => {
     const a = app();
     await a.upload(); a.success(0);
@@ -297,6 +349,7 @@ test("one failed Auto Fix alternative cancels the group and releases completed b
     assert.equal(a.get("detailPane").hidden, true);
 });
 
+// Tujuan skenario: Metadata setiap kandidat harus mengendalikan nama metode, parameter, dan file download yang dipilih.
 test("restoration summary follows three different methods and the selected download", async () => {
     const a = app();
     await a.upload(); a.success(0);
@@ -322,6 +375,7 @@ test("restoration summary follows three different methods and the selected downl
     assert.equal(a.requests.length, 4);
 });
 
+// Tujuan skenario: Kontrol kondisional, pengiriman parameter, dan reset diverifikasi memakai DOM tiruan.
 test("Manual Fix exposes illumination, restoration, noise settings and resets to two panes", async () => {
     const a = app();
     await a.upload(); a.success(0);
@@ -364,6 +418,7 @@ test("Manual Fix exposes illumination, restoration, noise settings and resets to
     assert.equal(a.get("denoiseStrengthInput").disabled, true);
 });
 
+// Tujuan skenario: Persentase slider harus diubah ke skala API 0–1, dilaporkan sesuai hasil, dan dinetralkan saat reset.
 test("Manual Fix sends independent shadow/highlight protection and resets both to zero", async () => {
     const a = app();
     await a.upload(); a.success(0);
@@ -397,6 +452,7 @@ test("Manual Fix sends independent shadow/highlight protection and resets both t
     assert.doesNotMatch(a.get("appliedSettings").textContent, /Perlindungan/);
 });
 
+// Tujuan skenario: Wiener/CLS menggunakan regularisasi; iterasi RL tidak boleh ditampilkan sebagai parameter metode frekuensi.
 test("Manual Fix frequency controls send regularization and hide RL iterations", async () => {
     const a = app();
     await a.upload(); a.success(0);
@@ -429,6 +485,7 @@ test("Manual Fix frequency controls send regularization and hide RL iterations",
     assert.equal(a.get("deblurRegularizationField").hidden, true);
 });
 
+// Tujuan skenario: Pemrosesan alat lain mengganti hasil bersama; kandidat Auto lama tidak boleh tertinggal pada preview.
 test("DocuClear and StencilMaker replace all Auto Fix alternatives with one PNG result", async () => {
     const a = app();
     await a.upload(); a.success(0);
