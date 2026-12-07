@@ -1,10 +1,46 @@
-// Modul input: validasi browser -> decode preview -> simpan File asli -> buka Editor -> panggil API analisis.
+// Modul input: validasi file, siapkan foto kerja, lalu buka Editor dan panggil analisis.
 "use strict";
 (() => {
     const input = document.getElementById("imageInput");
     const error = document.getElementById("uploadError");
     const fileStatus = document.getElementById("fileStatus");
+    const maxSourceBytes = 10_000_000;
+    const maxUploadBytes = 4 * 1024 * 1024;
+    const maxSide = 3072;
+    const maxPixels = 2048 ** 2;
     let selection = 0;
+
+    // Satu salinan kerja dipakai oleh preview dan semua request agar perbandingannya memakai piksel yang sama.
+    async function prepareImage(file, image) {
+        const {naturalWidth: width, naturalHeight: height} = image;
+        let scale = Math.min(1, maxSide / Math.max(width, height), Math.sqrt(maxPixels / (width * height)));
+        if (scale === 1 && file.size <= maxUploadBytes) return {file, width, height};
+
+        const canvas = document.createElement("canvas");
+        const context = canvas.getContext("2d", {alpha: false});
+        if (!context) throw new Error("Browser tidak bisa menyiapkan gambar ini.");
+        try {
+            // Sisakan ruang untuk multipart dan kurangi resolusi lagi hanya jika JPEG masih terlalu besar.
+            for (let attempt = 0; attempt < 3; attempt++, scale *= 0.8) {
+                canvas.width = Math.max(1, Math.floor(width * scale));
+                canvas.height = Math.max(1, Math.floor(height * scale));
+                context.fillStyle = "#fff";
+                context.fillRect(0, 0, canvas.width, canvas.height);
+                context.drawImage(image, 0, 0, canvas.width, canvas.height);
+                for (const quality of [0.92, 0.82, 0.7]) {
+                    const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/jpeg", quality));
+                    if (!blob || blob.type !== "image/jpeg") throw new Error("Gambar tidak dapat dikompres sebagai JPG.");
+                    if (blob.size <= maxUploadBytes) {
+                        const name = file.name.replace(/\.[^.]+$/, ".jpg");
+                        return {file: new File([blob], name, {type: blob.type}), width: canvas.width, height: canvas.height};
+                    }
+                }
+            }
+            throw new Error("Gambar masih terlalu besar untuk diproses. Coba gambar lain.");
+        } finally {
+            canvas.width = canvas.height = 0;
+        }
+    }
 
     // Validasi file browser lalu ganti state hanya setelah preview dapat didekode.
     // @param {File|undefined} file Satu JPG/PNG hasil picker atau drop.
@@ -23,21 +59,26 @@
                 throw new Error("Format gambar harus JPG, JPEG, atau PNG. Silakan pilih file lain.");
             }
             if (!file.size) throw new Error("File gambar kosong. Silakan pilih file lain.");
-            if (file.size > 3 * 1024 * 1024) throw new Error("Ukuran gambar maksimal 3 MB. Silakan pilih gambar yang lebih kecil.");
+            if (file.size > maxSourceBytes) throw new Error("Ukuran gambar maksimal 10 MB. Silakan pilih gambar yang lebih kecil.");
             url = URL.createObjectURL(file);
             // Blob URL menunjuk memori browser; belum ada file yang disimpan di server.
             const image = new Image();
             image.src = url;
             try { await image.decode(); }
             catch { throw new Error("File tidak dapat dibaca sebagai gambar. Silakan pilih JPG atau PNG yang valid."); }
-            if (image.naturalWidth > 2048 || image.naturalHeight > 2048) {
-                throw new Error("Resolusi gambar maksimal 2048 × 2048 piksel. Perkecil gambar terlebih dahulu.");
-            }
             if (current !== selection) return;
+            const prepared = await prepareImage(file, image);
+            if (current !== selection) return;
+            const resized = prepared.file !== file;
+            if (resized) {
+                const preparedUrl = URL.createObjectURL(prepared.file);
+                URL.revokeObjectURL(url);
+                url = preparedUrl;
+            }
             const state = window.claritylab;
             // Ganti state setelah validasi selesai supaya file gagal tidak menghapus sesi sebelumnya.
             if (state.previewUrl) URL.revokeObjectURL(state.previewUrl);
-            state.file = file;
+            state.file = prepared.file;
             state.resetProcessing();
             state.previewUrl = url;
             // Alihkan kepemilikan URL ke state.previewUrl; finally hanya boleh melepas URL lokal yang belum diadopsi.
@@ -49,8 +90,9 @@
             document.getElementById("emptyPreview").hidden = true;
             document.getElementById("fileName").textContent = file.name;
             document.getElementById("imageDetails").textContent =
-                image.naturalWidth + " × " + image.naturalHeight + " px · " +
-                new Intl.NumberFormat("id-ID", {maximumFractionDigits: 2}).format(file.size / (1024 * 1024)) + " MB";
+                prepared.width + " × " + prepared.height + " px · " +
+                new Intl.NumberFormat("id-ID", {maximumFractionDigits: 2}).format(prepared.file.size / 1_000_000) + " MB" +
+                (resized ? " · Disesuaikan" : "");
             state.showView("editor", true);
             fileStatus.textContent = "Gambar dibuka di Editor.";
             state.analyze();

@@ -11,7 +11,7 @@ Aplikasi publik untuk memahami kualitas gambar dan melakukan transformasi citra.
 Flask, OpenCV, NumPy, HTML, CSS, JavaScript. Target hosting Vercel; belum di-deploy pada tahap ini.
 
 ## Workflow and constraints
-Upload satu JPG/JPEG/PNG, maks. 3 MB dan 2048 × 2048 piksel sesuai backend saat ini. Langsung masuk Editor tanpa reload, tampilkan preview, lakukan analisis brightness/contrast/sharpness otomatis, tampilkan rekomendasi. File disimpan dalam memori browser dan diproses in-memory di backend tanpa database atau penyimpanan permanen. Refresh mengosongkan sesi. Tanpa akun atau riwayat.
+Upload satu JPG/JPEG/PNG sampai 10 MB. Browser menyiapkan salinan kerja JPG bila gambar melewati batas API 4 MiB, 3072 piksel pada sisi terpanjang, atau total 4.194.304 piksel. Langsung masuk Editor tanpa reload, tampilkan preview, lakukan analisis brightness/contrast/sharpness otomatis, tampilkan rekomendasi. File disimpan dalam memori browser dan diproses in-memory di backend tanpa database atau penyimpanan permanen. Refresh mengosongkan sesi. Tanpa akun atau riwayat.
 
 ## Scope and truth
 Auto foto gelap memakai perlindungan tonal adaptif setelah kandidat Gamma/LIME/DUAL dan sebelum denoise pascapenerangan. Aktivasi mengikuti proporsi hampir hitam serta keberadaan area terang/rentang tonal; skor nol meneruskan hasil exposure lama persis. Koreksi berisiko dibatasi dengan tanh/smoothstep untuk menahan siluet dan highlight. Jalur Auto gelap mempertahankan perlindungan berbasis risiko ini; Manual kini mempunyai dua slider terpisah. Tiga kandidat Auto dan alur preview/download tetap. Kecocokan pada foto botol asli maupun foto malam belum diuji; statistik dan kekuatan dicatat dalam metadata.

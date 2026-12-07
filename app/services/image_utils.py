@@ -3,9 +3,8 @@
 import cv2
 import numpy as np
 
+from config import Config
 
-MAX_FILE_SIZE = 3 * 1024 * 1024
-MAX_DIMENSION = 2048
 ALLOWED_EXTENSIONS = {"jpg", "jpeg", "png"}
 
 
@@ -15,11 +14,11 @@ ALLOWED_EXTENSIONS = {"jpg", "jpeg", "png"}
 #     upload: FileStorage dari request.files; stream dibaca dari posisi saat ini.
 #
 # Returns:
-#     ndarray BGR uint8 (H, W, 3) dengan sisi maksimal 2048 piksel.
+#     ndarray BGR uint8 (H, W, 3), sisi maksimal 3072 dan total maksimal 4.194.304 piksel.
 #
 # Raises:
 #     ValueError: Upload/nama kosong, ekstensi tidak didukung, file kosong,
-#         melebihi 3 MiB, gagal decode, atau dimensi melebihi batas.
+#         melebihi 4 MiB, gagal decode, atau dimensi melebihi batas.
 #
 # Notes:
 #     Membaca maksimal batas+1 byte agar file terlalu besar dapat diketahui
@@ -35,10 +34,10 @@ def read_uploaded_image(upload):
     if extension not in ALLOWED_EXTENSIONS:
         raise ValueError("Format harus JPG, JPEG, atau PNG.")
 
-    file_bytes = upload.stream.read(MAX_FILE_SIZE + 1)
+    file_bytes = upload.stream.read(Config.MAX_IMAGE_BYTES + 1)
 
-    if len(file_bytes) > MAX_FILE_SIZE:
-        raise ValueError("Ukuran gambar maksimal 3 MB.")
+    if len(file_bytes) > Config.MAX_IMAGE_BYTES:
+        raise ValueError("Ukuran gambar untuk pemrosesan maksimal 4 MiB.")
 
     if not file_bytes:
         raise ValueError("File gambar kosong.")
@@ -51,9 +50,9 @@ def read_uploaded_image(upload):
 
     height, width = image.shape[:2]
 
-    if width > MAX_DIMENSION or height > MAX_DIMENSION:
+    if max(width, height) > Config.MAX_IMAGE_DIMENSION or width * height > Config.MAX_IMAGE_PIXELS:
         raise ValueError(
-            "Resolusi gambar maksimal 2048 x 2048 piksel."
+            f"Sisi terpanjang maksimal {Config.MAX_IMAGE_DIMENSION} piksel, total maksimal 4.194.304 piksel."
         )
 
     return image

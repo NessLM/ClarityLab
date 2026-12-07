@@ -83,17 +83,26 @@ class AppFlowTests(unittest.TestCase):
 
     # Uji batas dimensi dan byte upload secara terpisah.
     #
-    # Fixture lebar 2049 melewati batas 2048; stream request dibersihkan setelah digunakan.
+    # Batasi sisi terpanjang dan jumlah piksel secara terpisah.
     def test_dimensions_and_size(self):
-        large = self.client.post("/api/quality", data={"image": (self.image(shape=(1, 2049, 3)), "wide.png")})
+        accepted = self.client.post("/api/quality", data={"image": (self.image(shape=(10, 3072, 3)), "wide.png")})
+        self.assertEqual(accepted.status_code, 200)
+        self.assertEqual(accepted.get_json()["width"], 3072)
+        photo = np.random.default_rng(5).integers(0, 256, (1000, 1250, 3), dtype=np.uint8)
+        ok, encoded = cv2.imencode(".png", photo)
+        self.assertTrue(ok and 3 * 1024 * 1024 < encoded.nbytes < 4 * 1024 * 1024)
+        self.assertEqual(self.client.post("/api/quality", data={"image": (io.BytesIO(encoded), "photo.png")}).status_code, 200)
+        large = self.client.post("/api/quality", data={"image": (self.image(shape=(1, 3073, 3)), "wide.png")})
         self.assertEqual(large.status_code, 400)
-        self.assertIn("2048", large.get_json()["message"])
-        with closing(EnvironBuilder(path="/api/quality", method="POST", data={"image": (io.BytesIO(b"x" * (3 * 1024 * 1024 + 1)), "large.png")})) as builder:
+        self.assertIn("3072", large.get_json()["message"])
+        dense = self.client.post("/api/quality", data={"image": (self.image(shape=(2049, 2048, 3)), "dense.png")})
+        self.assertEqual(dense.status_code, 400)
+        with closing(EnvironBuilder(path="/api/quality", method="POST", data={"image": (io.BytesIO(b"x" * (4 * 1024 * 1024 + 1)), "large.png")})) as builder:
             environ = builder.get_environ()
             try:
                 with self.client.open(environ) as oversized:
                     self.assertEqual(oversized.status_code, 400)
-                    self.assertIn("3 MB", oversized.get_json()["message"])
+                    self.assertIn("4 MiB", oversized.get_json()["message"])
             finally:
                 environ["wsgi.input"].close()
 

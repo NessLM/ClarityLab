@@ -10,7 +10,7 @@ Tahapan metode meliputi penerimaan dan validasi citra, analisis kualitas awal, p
 
 ## 2. Penerimaan citra dan analisis kualitas awal
 
-Citra masukan dibatasi pada format JPG/JPEG/PNG dengan ukuran berkas maksimal 3 MiB dan dimensi maksimal 2048 × 2048 piksel. Backend memvalidasi ekstensi, ukuran, keberhasilan decoding, dan dimensi citra. OpenCV membaca citra sebagai tiga kanal BGR. Setiap percobaan Auto Fix maupun Manual Fix menggunakan citra asli sehingga transformasi dari percobaan sebelumnya tidak terakumulasi.
+Citra masukan menggunakan JPG/JPEG/PNG hingga 10 MB. Apabila perlu, browser menyiapkan salinan kerja JPG sebelum mengirim citra ke API. Backend memvalidasi ekstensi, ukuran maksimal 4 MiB, keberhasilan decoding, serta sisi terpanjang maksimal 3072 piksel dan total maksimal 4.194.304 piksel. OpenCV membaca citra sebagai tiga kanal BGR. Preview, analisis, serta setiap percobaan Auto Fix dan Manual Fix memakai masukan yang sama sebelum koreksi sehingga transformasi dari percobaan sebelumnya tidak terakumulasi.
 
 Analisis awal dilakukan pada citra grayscale. Kecerahan diukur menggunakan rata-rata intensitas, kontras menggunakan simpangan baku intensitas, dan indikasi ketajaman menggunakan variansi respons Laplacian. Untuk citra grayscale \(I\) yang mempunyai \(N\) piksel, ketiga ukuran dinyatakan sebagai:
 

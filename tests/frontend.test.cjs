@@ -62,7 +62,14 @@ function app() {
         location: {pathname: "/"},
         history: {pushState(state, title, path) {context.location.pathname = path;}},
         document: {
-            getElementById: get, createElement: element, querySelector: get,
+            getElementById: get, querySelector: get,
+            createElement(tag) {
+                if (tag !== "canvas") return element();
+                return {
+                    getContext: () => ({fillRect() {}, drawImage() {}}),
+                    toBlob(callback) {callback({size: 3600000, width: this.width, height: this.height, type: "image/jpeg"});}
+                };
+            },
             // Kembalikan kumpulan fixture sesuai selector yang dipakai aplikasi; ini bukan mesin selector CSS umum.
             querySelectorAll(selector) {
                 return selector === "[data-upload]" ? uploads : selector === ".drop-zone" ? zones : navigation;
@@ -71,7 +78,8 @@ function app() {
         // URL hanya string deterministik berbasis nama; pencabutan direkam agar pengelolaan hasil bisa diperiksa.
         URL: {createObjectURL: file => "blob:" + file.name, revokeObjectURL: url => revoked.push(url)},
         // Image tiruan memicu decode gagal/dimensi besar berdasarkan nama fixture, tanpa membaca piksel nyata.
-        Image: class {naturalWidth = 100; naturalHeight = 80; async decode() {if (this.src.includes("corrupt")) throw Error(); if (this.src.includes("wide")) this.naturalWidth = 2049;}},
+        Image: class {naturalWidth = 100; naturalHeight = 80; async decode() {if (this.src.includes("corrupt")) throw Error(); if (this.src.includes("wide")) {this.naturalWidth = 4032; this.naturalHeight = 3024;}}},
+        File: class {constructor([blob], name, {type}) {Object.assign(this, blob, {name, type});}},
         // FormData menyimpan pasangan kunci/nilai agar payload diperiksa; tidak membentuk byte multipart nyata.
         FormData: class {values = {}; append(key, value) {this.values[key] = value;}},
         // Antrikan fetch tanpa jaringan; test menentukan urutan resolve/reject, termasuk respons yang terlambat.
@@ -176,15 +184,36 @@ test("invalid files preserve the current image and do not reach the API", async 
     a.success(0);
     await new Promise(setImmediate);
     for (const [name, size, type] of [
-        ["bad.gif", 100, "image/gif"], ["large.png", 3 * 1024 * 1024 + 1, "image/png"],
-        ["empty.png", 0, "image/png"], ["corrupt.png", 100, "image/png"], ["wide.png", 100, "image/png"]
+        ["bad.gif", 100, "image/gif"], ["large.png", 10000001, "image/png"],
+        ["empty.png", 0, "image/png"], ["corrupt.png", 100, "image/png"]
     ]) {
         await a.upload(name, size, type);
         assert.equal(a.get("uploadError").hidden, false, name);
         assert.equal(a.context.claritylab.file.name, "photo.png");
     }
     assert.equal(a.requests.length, 1);
+    assert.ok(a.revoked.includes("blob:corrupt.png"));
+});
+
+// Foto kamera besar memakai salinan yang sama untuk analisis, preview, dan proses.
+test("large camera photos are prepared within the shared API budget", async () => {
+    const a = app();
+    await a.upload("wide.png", 9000000);
+    assert.equal(a.requests.length, 1);
+    const file = a.requests[0].options.body.values.image;
+    assert.equal(file.name, "wide.jpg");
+    assert.ok(file.size <= 4 * 1024 * 1024);
+    assert.ok(file.width > 2048 && file.width <= 3072);
+    assert.ok(file.width * file.height <= 2048 ** 2);
+    assert.equal(a.get("fileName").textContent, "wide.png");
+    assert.equal(a.get("imagePreview").src, "blob:wide.jpg");
     assert.ok(a.revoked.includes("blob:wide.png"));
+    a.success(0);
+    a.get("autoFix").events.click();
+    assert.equal(a.requests.length, 4);
+    for (const request of a.requests.slice(1)) assert.equal(request.options.body.values.image, file);
+    a.autoSuccess(1);
+    await new Promise(setImmediate);
 });
 
 // Tujuan skenario: Simulasikan respons terlambat untuk memastikan hanya analisis gambar aktif yang tampil.
@@ -211,7 +240,7 @@ test("network and non-JSON errors provide retry without losing the image", async
     a.get("retryAnalysis").events.click();
     a.requests[1].resolve({status: 413, json: async () => {throw Error();}});
     await new Promise(setImmediate);
-    assert.match(a.get("uploadStatus").textContent, /3 MB/);
+    assert.match(a.get("uploadStatus").textContent, /terlalu besar/i);
     a.get("retryAnalysis").events.click();
     a.success(2);
     await new Promise(setImmediate);

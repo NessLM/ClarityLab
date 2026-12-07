@@ -71,14 +71,14 @@ Saat siap deploy melalui dashboard Vercel:
 
 Untuk preview menggunakan runtime Vercel, setelah Vercel CLI tersedia dan project terhubung, jalankan `vercel dev` dari root proyek. Server Flask lokal hanya memverifikasi aplikasi lokal dan tidak menggantikan build Vercel.
 
-Batas aplikasi tetap 3 MiB/file, resolusi 2048 × 2048, dan hasil maksimum 4 MiB. Batas default request/response Vercel adalah 4,5 MB dan bundle Python standar 500 MB. Ukuran bundle OpenCV/NumPy, cold start, dan kompatibilitas instalasi Linux perlu diperiksa pada build Preview sesungguhnya.
+Browser menerima JPG/JPEG/PNG hingga 10 MB. Bila perlu, browser menyiapkan salinan JPG hingga 4 MiB, dengan sisi terpanjang hingga 3072 piksel dan total hingga 4.194.304 piksel. Sisi panjang yang lebih besar tidak menambah batas total piksel untuk Auto Fix. Batas request Flask 4 MiB + 64 KiB menyisakan ruang untuk multipart di bawah batas default Vercel 4,5 MB. Hasil API dibatasi 4 MiB. Performa dan kompatibilitas instalasi Linux perlu diperiksa pada deployment Preview.
 
 Rujukan: [Flask di Vercel](https://vercel.com/docs/frameworks/backend/flask), [runtime Python](https://vercel.com/docs/functions/runtimes/python), dan [batas Functions](https://vercel.com/docs/functions/limitations).
 
 ## Yang tersedia
 
 - Beranda responsif, pemilihan file dan drag-and-drop.
-- Upload JPG/JPEG/PNG, maksimum 3 MB, resolusi maksimum 2048 × 2048 piksel sesuai backend.
+- Upload JPG/JPEG/PNG hingga 10 MB. File yang melebihi batas kerja diperkecil atau dikompres di browser. Editor menampilkan dimensi salinan yang dipakai.
 - Preview gambar asli dan navigasi Beranda–Editor tanpa reload, termasuk Back/Forward.
 - Analisis kecerahan, kontras, ketajaman dan rekomendasi dari POST /api/quality.
 - PhotoFix Auto Fix dan Manual Fix: gamma, logaritmik, kecerahan, kontras, contrast stretching, serta kekuatan dan radius sharpening.
@@ -99,7 +99,7 @@ DocuClear dan StencilMaker sudah diimplementasikan, tetapi integrasi terbaru bel
 5. Klik tombol download di bawah preview. Auto Fix memakai `<nama-asli>-photofix-<preset>.jpg` sesuai pilihan; Manual Fix memakai `<nama-asli>-photofix.jpg`. Browser dapat menambah nomor jika nama tersebut sudah ada.
 6. **Reset ke asli** menghapus preview hasil, tautan download, dan mengembalikan parameter manual ke nilai netral. Gambar asli dan laporan kualitas tetap ada.
 
-Setiap pemrosesan dimulai dari File asli, bukan hasil percobaan sebelumnya. Mengubah pengaturan manual membatalkan proses dan menghapus hasil lama sampai diterapkan lagi. Mengganti gambar juga mengosongkan hasil dan pengaturan. Navigasi Beranda–Editor tidak menghapus sesi; refresh menghapusnya.
+Setiap pemrosesan dimulai dari file yang dipilih atau salinan kerja yang disiapkan browser. Preview sebelum koreksi dan analisis kualitas memakai masukan yang sama, sehingga hasil percobaan sebelumnya tidak ikut diproses. Mengubah pengaturan manual membatalkan proses dan menghapus hasil lama sampai diterapkan lagi. Mengganti gambar juga mengosongkan hasil dan pengaturan. Navigasi Beranda–Editor tidak menghapus sesi; refresh menghapusnya.
 
 Frontend meminta tiga hasil Auto Fix melalui tiga request paralel ke endpoint PhotoFix yang sama, dengan satu AbortController dan timeout bersama 30 detik. Masing-masing request mengirim file asli serta satu preset; batas upload/hasil tetap berlaku per request. Hasil baru ditampilkan setelah ketiganya selesai dan dapat didekode. Jika salah satu gagal, proses lain dibatalkan dan seluruh URL hasil sementara dilepas; pengguna dapat mencoba lagi. Perubahan pilihan download tidak memanggil API lagi. DocuClear dan StencilMaker tetap memakai dua gambar, asli dan satu hasil.
 
@@ -159,7 +159,7 @@ Adaptasi PhotoFix mempelajari masker kontras, penajaman selektif, dan pengendali
 
 | Field | Nilai | Default |
 | --- | --- | --- |
-| `image` | File JPG/JPEG/PNG, maks. 3 × 1024² byte dan 2048 × 2048 piksel | Wajib |
+| `image` | File JPG/JPEG/PNG, maks. 4 MiB, sisi terpanjang 3072 piksel dan total 4.194.304 piksel | Wajib |
 | `mode` | `auto` atau `manual` | `auto` |
 | `preset` | `smooth`, `balanced`, atau `detail` (auto); satu request menghasilkan satu JPG | `balanced` |
 | `method` | `gamma`, `log`, `lime`, atau `dual` (manual) | `gamma` |
@@ -194,7 +194,7 @@ Auto foto gelap menambahkan objek `exposure_protection` dengan `applied` (boolea
 
 Header Auto/Manual menyertakan `deblur`: `null` jika restorasi tidak diterapkan, atau objek `{"method":"richardson-lucy","psf":"gaussian","sigma":1.5,"iterations":12,"strength":0.85}` dengan nilai aktual. `method` pada level atas tetap metode exposure. Untuk Wiener/CLS, objek tersebut memakai `method: "wiener"`/`"cls"` dan `regularization` aktual sebagai pengganti `iterations`. Pada semua restorasi blur, `sharpen`/`radius` unsharp masking bernilai 0; ringkasan menampilkan sigma, kekuatan, serta iterasi atau regularisasi sesuai metode. Auto menambahkan `deblur.sigma_estimation` berisi `source` (`edge-spread` atau `fallback`) dan jumlah `profiles` yang diterima. Sigma/iterasi/regularisasi aktual tetap dibaca oleh ringkasan yang ada. Manual tetap menggunakan sigma pengguna, tanpa penaksiran otomatis. Manual juga mencatat metode `restoration` yang dipilih; gambar polos/kecil atau efek 0 dapat menghasilkan `deblur: null`. `denoise_strength` mencatat kekuatan pilihan dan boolean `denoise`/`denoise_post` menyatakan filter yang diterapkan. Preview manual tetap dua gambar; Auto tetap asli + tiga hasil.
 
-Error validasi: `400` dengan JSON `status` dan `message`. Hasil lebih besar dari 4 MiB ditolak dengan `413`; batas request Flask sebesar 3 MiB + 64 KiB juga dapat menghasilkan `413` HTML. Kegagalan encoding mengembalikan `500`. Frontend menangani respons error JSON maupun non-JSON dan timeout setelah 30 detik; pengguna dapat menjalankan proses lagi. Batas payload hosting sebenarnya belum diverifikasi melalui deployment.
+Error validasi: `400` dengan JSON `status` dan `message`. Hasil lebih besar dari 4 MiB ditolak dengan `413`; batas request Flask sebesar 4 MiB + 64 KiB juga dapat menghasilkan `413` HTML. Kegagalan encoding mengembalikan `500`. Frontend menangani respons error JSON maupun non-JSON dan timeout setelah 30 detik; pengguna dapat menjalankan proses lagi. Batas payload hosting sebenarnya belum diverifikasi melalui deployment.
 
 ## Menggunakan DocuClear
 

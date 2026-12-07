@@ -35,7 +35,7 @@
             // Gateway dapat mengirim HTML/non-JSON; parsing memiliki pesan pemulihan sendiri sebelum status API diperiksa.
             let data;
             try { data = await response.json(); }
-            catch { throw new Error(response.status === 413 ? "Ukuran upload terlalu besar. Pilih gambar maksimal 3 MB." : "Respons server tidak dapat dibaca. Coba analisis lagi."); }
+            catch { throw new Error(response.status === 413 ? "Gambar terlalu besar untuk diproses. Coba gambar lain." : "Respons server tidak dapat dibaca. Coba analisis lagi."); }
             if (!response.ok || data.status !== "success") throw new Error(data.message || "Analisis gagal. Coba lagi.");
             // Respons lama boleh tiba setelah upload baru; hanya proses aktif yang boleh tampil.
             if (controller !== activeRequest) return;
