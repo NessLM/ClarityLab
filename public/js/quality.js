@@ -1,4 +1,4 @@
-// Jembatan browser-Python: fetch /api/quality mengirim multipart, lalu respons JSON mengisi laporan asli.
+// Minta analisis ke Flask dan isi panel kualitas di Editor dari respons JSON.
 "use strict";
 (() => {
     let activeRequest;
@@ -8,13 +8,9 @@
     const panel = document.querySelector(".analysis-panel");
     const number = new Intl.NumberFormat("id-ID", {maximumFractionDigits: 2});
 
-    // Minta analisis File asli dan isi panel dengan JSON backend.
-    // @returns {Promise<void>} Mengelola loading, retry, serta pesan error di DOM.
-    // Membatalkan analisis sebelumnya; respons usang diabaikan berdasarkan controller.
-    // Tidak menganalisis hasil PhotoFix dan tidak mengubah data piksel.
+    // Analisis foto sebelum koreksi. Batalkan permintaan lama jika analisis baru dimulai.
     window.claritylab.analyze = async function () {
-        // Analisis selalu memakai File asli; panel ini tidak otomatis menilai hasil PhotoFix.
-        // Metode dipanggil pada window.claritylab; this menyediakan File aktif dari modul upload.
+        // Ambil foto kerja yang sedang terbuka. Panel ini mengacu pada foto sebelum diproses oleh alat.
         const file = this.file;
         if (!file) return;
         activeRequest?.abort();
@@ -25,6 +21,7 @@
         panel.setAttribute("aria-busy", "true");
         status.dataset.state = "loading";
         status.textContent = "Menganalisis kualitas gambar…";
+        // 1. Kirim foto sebagai file multipart yang bisa dibaca endpoint /api/quality.
         const form = new FormData();
         form.append("image", file);
         let timedOut = false;
@@ -32,14 +29,16 @@
         const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, 30000);
         try {
             const response = await fetch("/api/quality", {method: "POST", body: form, signal: controller.signal});
-            // Gateway dapat mengirim HTML/non-JSON; parsing memiliki pesan pemulihan sendiri sebelum status API diperiksa.
+            // Flask biasanya mengirim JSON. Hosting bisa mengembalikan halaman error, jadi siapkan pesan
+            // ketika isi respons tidak bisa dibaca.
             let data;
             try { data = await response.json(); }
             catch { throw new Error(response.status === 413 ? "Gambar terlalu besar untuk diproses. Coba gambar lain." : "Respons server tidak dapat dibaca. Coba analisis lagi."); }
             if (!response.ok || data.status !== "success") throw new Error(data.message || "Analisis gagal. Coba lagi.");
             // Respons lama boleh tiba setelah upload baru; hanya proses aktif yang boleh tampil.
             if (controller !== activeRequest) return;
-            // Status backend menentukan badge; browser hanya memformat angka, bukan menghitung ulang metrik kualitas.
+            // 2. Tampilkan angka dan status dari server. Browser hanya memformat angka dan menandai status
+            // yang perlu diperhatikan.
             const labels = {brightness: ["Normal"], contrast: ["Cukup"], sharpness: ["Cukup Tajam"]};
             for (const key of Object.keys(labels)) {
                 const metric = data.quality[key];
@@ -48,8 +47,9 @@
                 badge.textContent = metric.status;
                 badge.dataset.warning = String(!labels[key].includes(metric.status));
             }
+            // 3. Susun kembali daftar rekomendasi agar saran lama tidak tertinggal.
             const list = document.getElementById("recommendationList");
-            // textContent menampilkan pesan sebagai teks, tanpa mengeksekusi HTML dari respons.
+            // Masukkan rekomendasi sebagai teks biasa agar isi respons tidak dianggap markup.
             list.replaceChildren();
             for (const item of data.recommendations) {
                 const li = document.createElement("li");
@@ -68,6 +68,8 @@
             status.dataset.state = "error";
             status.textContent = timedOut ? "Server belum merespons. Coba analisis lagi." :
                 error.name === "TypeError" ? "Tidak dapat terhubung ke server. Periksa koneksi, lalu coba lagi." : error.message;
+            // Tampilkan tombol coba lagi ketika permintaan aktif gagal. Foto yang sudah dipilih tetap
+            // tersedia.
             retry.hidden = false;
         // Selalu bersihkan timer; hanya controller aktif yang boleh mengakhiri indikator sibuk panel.
         } finally {
@@ -75,6 +77,6 @@
             if (controller === activeRequest) panel.setAttribute("aria-busy", "false");
         }
     };
-    // Retry membaca File aktif saat diklik, sehingga tidak mengirim kembali referensi file lama.
+    // Saat tombol coba lagi ditekan, ambil foto yang sedang aktif ketika itu.
     retry.addEventListener("click", () => window.claritylab.analyze());
 })();

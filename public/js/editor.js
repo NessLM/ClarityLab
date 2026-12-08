@@ -1,26 +1,22 @@
-// Peta modul: editor menyimpan state; upload membuka File; quality meminta analisis; photo-fix meminta hasil.
+// Editor mengatur navigasi dan menyimpan foto kerja yang dipakai modul lain.
 "use strict";
-// State bersama menyimpan File asli saat berpindah tampilan; refresh membuat state baru.
+// Simpan foto kerja dan alamat preview di memori agar keduanya tetap tersedia saat berpindah halaman.
 window.claritylab = {
     file: null,
     previewUrl: null,
-    // Tampilkan Beranda/Editor sambil mempertahankan File dan hasil dalam memori.
-    // @param {string} view Nama tampilan; editor membuka workspace.
-    // @param {boolean} push Tambah riwayat hanya untuk navigasi pengguna.
-    // @param {boolean} focus Pindahkan fokus/jendela; dimatikan pada inisialisasi.
-    // @returns {void} Memperbarui DOM, judul dokumen, dan bila perlu URL.
+    // Tampilkan Beranda atau Editor, sesuaikan judul halaman, lalu pindahkan fokus bila diperlukan.
     showView(view, push = false, focus = true) {
         const editor = view === "editor";
         document.getElementById("homeView").hidden = editor;
         document.getElementById("editorView").hidden = !editor;
-        // Callback menandai link halaman aktif untuk navigasi; tautan lain kehilangan aria-current.
+        // Tandai tautan halaman aktif agar pembaca layar tahu posisi pengguna.
         document.querySelectorAll("nav [data-view]").forEach(link => {
             if (link.dataset.view === view) link.setAttribute("aria-current", "page");
             else link.removeAttribute("aria-current");
         });
         document.title = editor ? "Editor — ClarityLab" : "ClarityLab — Kenali kualitas gambarmu";
         const path = editor ? "/editor" : "/";
-        // History API mengganti URL tanpa memuat dokumen baru, sehingga File tetap tersedia.
+        // Perbarui URL tanpa reload supaya foto yang sudah dipilih tetap tersedia.
         if (push && location.pathname !== path) history.pushState({view}, "", path);
         if (focus) {
             document.getElementById(editor ? "editorTitle" : "homeTitle").focus();
@@ -28,7 +24,7 @@ window.claritylab = {
         }
     }
 };
-// Daftarkan navigasi internal setelah elemen tersedia melalui pemuatan script defer.
+// Tangani klik biasa di dalam dokumen. Tautan tetap bisa dibuka di tab baru seperti tautan lain.
 document.querySelectorAll("[data-view]").forEach(link => {
     link.addEventListener("click", event => {
         // Pertahankan perilaku native klik tombol lain/modifier, misalnya membuka tautan pada tab baru.
@@ -37,10 +33,9 @@ document.querySelectorAll("[data-view]").forEach(link => {
         window.claritylab.showView(link.dataset.view, true);
     });
 });
-// Callback Back/Forward mengikuti URL yang sudah berubah; push=false mencegah penambahan riwayat berulang.
+// Saat pengguna menekan Kembali atau Maju, pakai URL yang sudah dipilih browser.
 window.addEventListener("popstate", () => {
-    // Tombol Back/Forward menyesuaikan tampilan dengan URL, tanpa menambah riwayat lagi.
     window.claritylab.showView(location.pathname === "/editor" ? "editor" : "home");
 });
-// Inisialisasi dari URL tanpa menambah riwayat atau memindahkan fokus sebelum interaksi pengguna.
+// Saat pertama dibuka, tampilkan bagian sesuai URL tanpa mengubah riwayat atau merebut fokus.
 window.claritylab.showView(location.pathname === "/editor" ? "editor" : "home", false, false);

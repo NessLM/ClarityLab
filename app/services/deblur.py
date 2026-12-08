@@ -12,27 +12,16 @@ import cv2
 import numpy as np
 
 
-# Taksir lebar blur Gaussian dari bentuk transisi tepi yang lolos seleksi.
-#
-# Args:
-#     luminance: ndarray uint8 (H, W), luminansi asli sebelum koreksi.
-#     noise: Estimasi skala noise dalam satuan intensitas 0–255.
-#
-# Returns:
-#     Tuple (sigma, metadata): sigma dalam piksel; metadata mencatat source
-#     edge-spread/fallback dan jumlah profil diterima.
-#
-# Notes:
-#     Step * Gaussian membentuk kurva erf. Model dicocokkan dengan least squares
-#     pada kandidat sigma 0.6–2.8; amplitudo/offset intensitas disesuaikan agar
-#     pemilihan menilai bentuk transisi. Median profil dipakai jika jumlah dan
-#     konsistensinya cukup; jika tidak, sigma cadangan 1.5. Bukan estimasi motion
-#     blur atau kalibrasi PSF kamera. Tidak memodifikasi input.
+# Taksir lebar blur Gaussian dari perubahan intensitas saat melintasi tepi foto. Kembalikan
+# sigma dalam piksel dan catatan jumlah profil yang diterima.
+# Untuk foto dengan tepi terlalu sedikit atau hasil kurang konsisten, gunakan cadangan 1,5
+# piksel.
 def estimate_blur_sigma(luminance, noise):
     metadata = {"source": "fallback", "profiles": 0}
     if min(luminance.shape) < 25 or float(luminance.std()) < 3:
         return 1.5, metadata
     base = luminance.astype(np.float32)
+    # 1. Cari arah tepi pada panduan yang sedikit dihaluskan agar bintik tidak mendominasi.
     guide = cv2.GaussianBlur(base, (0, 0), 0.6)
     dx = cv2.Sobel(guide, cv2.CV_32F, 1, 0, ksize=3, scale=0.125)
     dy = cv2.Sobel(guide, cv2.CV_32F, 0, 1, ksize=3, scale=0.125)
@@ -51,6 +40,8 @@ def estimate_blur_sigma(luminance, noise):
         points = points[np.argpartition(magnitude.flat[points], -256)[-256:]]
     points = points[np.argsort(magnitude.flat[points])[::-1]]
 
+    # 2. Siapkan kurva transisi tepi untuk beberapa lebar Gaussian dan posisi pusat di sekitar
+    # piksel.
     positions = np.arange(-8, 9, dtype=np.float32)
     widths = np.arange(0.6, 2.81, 0.2)
     # Gaussian * step menghasilkan kurva erf; offset mengizinkan posisi tepi antar-piksel.
@@ -60,6 +51,8 @@ def estimate_blur_sigma(luminance, noise):
     model_energy = np.sum(centered * centered, axis=1)
     samples = []
     selected = []
+    # 3. Bandingkan intensitas yang melintasi tiap tepi dengan kurva, lalu pilih lebar yang
+    # paling cocok.
     for point in points:
         y, x = divmod(int(point), luminance.shape[1])
         if any((x - px) ** 2 + (y - py) ** 2 < 100 for px, py in selected):
@@ -85,6 +78,7 @@ def estimate_blur_sigma(luminance, noise):
         selected.append((x, y))
         if len(samples) == 32:
             break
+    # 4. Catat jumlah profil yang lolos. Pakai median jika profil cukup banyak dan konsisten.
     metadata["profiles"] = len(samples)
     # Banyak tepi tidak menjamin satu blur seragam; sebaran terlalu lebar memakai cadangan.
     if len(samples) < 6 or float(np.ptp(np.percentile(samples, (25, 75)))) > 0.8:
@@ -93,51 +87,30 @@ def estimate_blur_sigma(luminance, noise):
     return round(float(np.median(samples)), 1), metadata
 
 
-# Pulihkan luminansi memakai damped Richardson–Lucy dengan PSF Gaussian.
-#
-# Args:
-#     luminance: ndarray uint8 (H, W).
-#     sigma: Lebar Gaussian dalam piksel; kernel simetris dan ternormalisasi.
-#     noise: Skala noise 0–255 yang menentukan peredaman residual.
-#     iterations: Batas langkah pembaruan, dapat berhenti lebih awal.
-#     strength: Kekuatan koreksi akhir 0–1; 0 menonaktifkan restorasi.
-#
-# Returns:
-#     Tuple (result, steps): luminansi uint8 baru dan iterasi aktual; steps=0
-#     untuk efek nol, gambar terlalu kecil, atau variasi intensitas terlalu rendah.
-#
-# Notes:
-#     Pada RL dasar, estimasi diperbarui dengan rasio observed/predicted yang
-#     dikonvolusikan PSF balik. Gaussian simetris membuat kernel balik sama.
-#     Damping/clip dan _limit_restoration adalah proteksi tambahan ClarityLab,
-#     bukan jaminan konvergensi ke foto tajam asli. Input tidak dimodifikasi.
+# Jalankan Richardson–Lucy pada kanal terang-gelap dengan model blur Gaussian. Ulangi simulasi,
+# perbandingan, dan koreksi hingga batas iterasi atau perubahan sudah sangat kecil.
+# Kembalikan gambar 8-bit dan jumlah langkah yang benar-benar dijalankan. Nol langkah berarti
+# proses dilewati.
 def deblur_luminance(luminance, sigma, noise, iterations=12, strength=1):
     if strength == 0 or min(luminance.shape) < 3 or float(luminance.std()) < 0.5:
         return luminance.copy(), 0
-    # Float 0–1 menghindari pembulatan uint8 di setiap koreksi; epsilon menghindari nol.
+    # Siapkan perhitungan dalam skala 0–1 agar koreksi tidak dibulatkan di setiap langkah.
     observed = luminance.astype(np.float32) / 255
     estimate = np.maximum(observed, 1e-4)
     # Radius 3 sigma menampung hampir seluruh sebaran; ukuran ganjil punya titik tengah.
     size = 2 * math.ceil(3 * sigma) + 1
     kernel = cv2.getGaussianKernel(size, sigma, cv2.CV_32F)
 
-    # Terapkan PSF Gaussian separabel pada estimasi/respons koreksi RL.
-    #
-    # Args:
-    #     values: Array float 2D pada skala perhitungan solver.
-    #
-    # Returns:
-    #     Array terkonvolusi dengan bentuk values.
-    #
-    # Notes:
-    #     Closure memakai kernel dari sigma fungsi induk. Border pantulan menahan
-    #     pengaruh sambungan batas. PSF simetris membuat operator balik RL sama.
+    # Gunakan kernel Gaussian yang sama untuk simulasi blur dan penyebaran koreksi. Kernel
+    # simetris, sehingga bentuknya sama saat dibalik.
     def convolve(values):
         # Pantulan batas mencegah detail tepi muncul kembali di sisi berlawanan.
         return cv2.sepFilter2D(values, -1, kernel, kernel, borderType=cv2.BORDER_REFLECT)
 
     floor = max(0.5, noise) / 255
     steps = 0
+    # Satu putaran Richardson–Lucy: buramkan perkiraan, bandingkan dengan masukan, lalu sebarkan
+    # koreksi.
     for _ in range(iterations):
         # Buramkan estimasi saat ini, lalu bandingkan dengan foto buram yang diterima.
         predicted = convolve(estimate)
@@ -158,29 +131,9 @@ def deblur_luminance(luminance, sigma, noise, iterations=12, strength=1):
     return _limit_restoration(luminance, estimate, sigma, noise, strength), steps
 
 
-# Pulihkan luminansi dengan Wiener atau CLS/Tikhonov pada domain DFT.
-#
-# Args:
-#     luminance: ndarray uint8 (H, W).
-#     sigma: Lebar PSF Gaussian dalam piksel.
-#     noise: Skala noise 0–255 untuk penaksiran koefisien otomatis.
-#     method: wiener atau cls.
-#     regularization: K/lambda positif; None memakai heuristik noise/sinyal.
-#     strength: Kekuatan koreksi akhir 0–1.
-#
-# Returns:
-#     Tuple (result, coefficient): luminansi uint8 baru dan K/lambda aktual;
-#     coefficient None jika restorasi dilewati.
-#
-# Raises:
-#     ValueError: method bukan wiener atau cls.
-#
-# Notes:
-#     Wiener: conj(H)/(|H|²+K). CLS: conj(H)/(|H|²+lambda*|P|²).
-#     H adalah DFT PSF dan P respons Laplacian. CLS menambahkan penalti perubahan
-#     spasial; koefisien tidak dicari melalui solver multiplier optimal.
-#     Padding pantulan, batas gain, komponen DC, dan pembatas akhir menahan
-#     artefak. Input tidak dimodifikasi; PSF yang salah tetap dapat merusak detail.
+# Pulihkan detail dengan Wiener atau CLS lewat DFT. Wiener memakai koefisien K, sedangkan CLS
+# memakai lambda dengan penalti Laplacian.
+# Kembalikan luminansi 8-bit dan koefisien aktual. Koefisien None menandakan proses dilewati.
 def frequency_deblur(luminance, sigma, noise, method, regularization=None, strength=1):
     if method not in {"wiener", "cls"}:
         raise ValueError("Restorasi frekuensi harus wiener atau cls.")
@@ -194,7 +147,8 @@ def frequency_deblur(luminance, sigma, noise, method, regularization=None, stren
         # Lantai konservatif juga menahan artefak kompresi yang bisa lolos estimasi median.
         regularization = float(np.clip(max(0.0025, noise_ratio) * (2 if method == "cls" else 1), 0.001, 0.1))
 
-    # DFT bersifat periodik; padding pantulan menjauhkan sambungan dari area foto.
+    # Siapkan ruang tambahan dengan memantulkan tepian. DFT memperlakukan kanvas seolah
+    # berulang, jadi sambungannya perlu dijauhkan dari foto.
     height, width = luminance.shape
     padding = max(16, 4 * math.ceil(3 * sigma))
     rows = cv2.getOptimalDFTSize(height + 2 * padding)
@@ -218,6 +172,8 @@ def frequency_deblur(luminance, sigma, noise, method, regularization=None, stren
         penalty = (4 - 2 * vertical[:, None] - 2 * horizontal[None, :]) ** 2
     else:
         penalty = 1
+    # Susun pembagi filter: Wiener memakai satu penahan, sedangkan CLS membobot penahan dengan
+    # respons Laplacian.
     denominator = np.maximum(power + regularization * penalty, 1e-7)
     # [:, :, None] menambahkan sumbu agar pembagi 2D berlaku pada kedua kanal kompleks.
     inverse = transfer / denominator[:, :, None]
@@ -226,6 +182,8 @@ def frequency_deblur(luminance, sigma, noise, method, regularization=None, stren
     # Batasi penguatan frekuensi yang hampir hilang agar noise tidak meledak.
     gain = cv2.magnitude(inverse[:, :, 0], inverse[:, :, 1])
     inverse *= np.minimum(1, 4 / np.maximum(gain, 1e-7))[:, :, None]
+    # Terapkan filter pada spektrum gambar. Pertahankan komponen DC untuk menjaga rata-rata pada
+    # citra berpading.
     spectrum = cv2.dft(padded, flags=cv2.DFT_COMPLEX_OUTPUT)
     restored = cv2.mulSpectrums(spectrum, inverse, 0)
     restored[0, 0] = spectrum[0, 0]  # Komponen DC menyimpan rata-rata kecerahan.
@@ -235,23 +193,10 @@ def frequency_deblur(luminance, sigma, noise, method, regularization=None, stren
     return _limit_restoration(luminance, estimate, sigma, noise, strength), regularization
 
 
-# Batasi koreksi semua solver dengan kepercayaan struktur dan rentang lokal.
-#
-# Args:
-#     luminance: Luminansi acuan uint8 (H, W) sebelum restorasi.
-#     estimate: Estimasi solver float pada skala 0–1, bentuk sama.
-#     sigma: Menentukan ukuran lingkungan pembatas halo.
-#     noise: Skala noise 0–255 untuk ambang koreksi.
-#     strength: Faktor koreksi 0–1.
-#
-# Returns:
-#     Array luminansi uint8 baru; input tidak dimodifikasi.
-#
-# Notes:
-#     Selisih estimasi-acuan dikembalikan ke skala 0–255, diberi ambang dan
-#     confidence Sobel. Minimum/maksimum lokal membatasi overshoot. Kompensasi
-#     rata-rata hanya di area aktif; clipping/pembulatan membuat pelestarian
-#     mean bersifat pendekatan, bukan identitas piksel atau ukuran mutu.
+# Terapkan pembatas akhir pada semua metode restorasi. Gunakan struktur tepi dan rentang piksel
+# sekitar untuk menahan noise dan halo.
+# Kembalikan luminansi 8-bit setelah pembatasan. Penyesuaian rata-rata hanya mendekatkan
+# kecerahan hasil ke gambar acuan.
 def _limit_restoration(luminance, estimate, sigma, noise, strength):
     base = luminance.astype(np.float32)
     observed = base / 255
@@ -261,6 +206,8 @@ def _limit_restoration(luminance, estimate, sigma, noise, strength):
     dy = cv2.Sobel(guide, cv2.CV_32F, 0, 1, ksize=3, scale=0.125)
     edge_floor = max(0.5, 0.75 * noise)
     confidence = np.clip((cv2.magnitude(dx, dy) - edge_floor) / max(0.5, 1.5 * noise), 0, 1)
+    # Ubah koreksi kembali ke satuan piksel, lalu tahan koreksi kecil dan kurangi efek di area
+    # yang tidak memiliki tepi kuat.
     change = (estimate - observed) * 255
     # Koreksi kecil dibuang; confidence 0–1 melindungi area datar; strength membaurkan efek.
     change = np.sign(change) * np.maximum(np.abs(change) - max(0.25, 0.5 * noise), 0) * confidence * strength

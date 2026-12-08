@@ -11,14 +11,11 @@ from app import create_app
 from app.services.photo_fix import _reduce_noise, photo_fix
 
 
-# Periksa pipeline Auto/Manual beserta validasi dan metadata API PhotoFix.
-#
-# Fixture dikonstruksi oleh test; hasilnya tidak mewakili semua foto pengguna.
-# Skenario dan assertion perlu dijalankan sebelum dapat dilaporkan lulus.
+# Periksa keputusan Auto dan pengaturan Manual dengan gambar buatan. Tes API di bagian akhir
+# juga memeriksa file unduhan dan metadata.
 class PhotoFixTests(unittest.TestCase):
-    # Bandingkan gamma tanpa proteksi dengan proteksi shadow/highlight secara terpisah.
-    #
-    # Wilayah yang relevan harus ditahan sementara wilayah pembanding tetap sesuai kandidat.
+    # Gunakan beberapa tingkat intensitas untuk memeriksa bagian mana yang ditahan oleh slider
+    # bayangan dan highlight.
     def test_manual_protection_controls_gamma_correction_by_tonal_region(self):
         image = np.full((48, 96, 3), 100, np.uint8)
         image[:, :32] = 12
@@ -34,10 +31,8 @@ class PhotoFixTests(unittest.TestCase):
         np.testing.assert_array_equal(highlights[:, :64], baseline[:, :64])
         self.assertLess(float(highlights[:, 64:].mean()), float(baseline[:, 64:].mean()))
 
-    # Perlindungan menahan koreksi; tanpa koreksi aktif, menaikkan slider tidak perlu mengubah citra.
-    # Naikkan perlindungan tanpa mengaktifkan koreksi atau denoise.
-    #
-    # Perlindungan menahan perubahan, sehingga request netral tetap mengembalikan sumber.
+    # Periksa bahwa perlindungan tonal tidak mengubah gambar saat pengaturan koreksi lainnya
+    # netral.
     def test_manual_protection_does_not_change_neutral_requests(self):
         image = np.random.default_rng(72).integers(0, 256, (32, 48, 3), dtype=np.uint8)
         result, settings = photo_fix(image, {
@@ -46,9 +41,8 @@ class PhotoFixTests(unittest.TestCase):
         np.testing.assert_array_equal(result, image)
         self.assertEqual(settings["shadow_protection"], 1)
 
-    # Jalankan scene gelap berkontras tinggi melalui service dan API tiap preset.
-    #
-    # Metadata perlindungan dan citra hasil perlu konsisten antara dua lapisan.
+    # Buat foto gelap dengan rentang tonal lebar untuk memeriksa catatan perlindungan pada
+    # ketiga kandidat Auto.
     def test_auto_dark_scene_reports_exposure_protection_for_all_three_methods(self):
         gray = np.full((64, 96), 70, np.uint8)
         gray[:, :48] = 12
@@ -68,9 +62,8 @@ class PhotoFixTests(unittest.TestCase):
                 self.assertEqual(metadata["exposure_protection"], settings["exposure_protection"])
         np.testing.assert_array_equal(image, original)
 
-    # Pantau pemanggilan proteksi Auto ketika menjalankan Manual.
-    #
-    # Manual tidak boleh ikut memakai penilaian risiko histogram milik Auto.
+    # Pastikan pilihan exposure Manual tetap mengikuti pengaturan pengguna tanpa proteksi
+    # histogram Auto.
     def test_manual_exposure_keeps_its_existing_path(self):
         image = np.full((48, 64, 3), 30, np.uint8)
         with patch("app.services.photo_fix.protect_auto_exposure") as protect:
@@ -78,9 +71,7 @@ class PhotoFixTests(unittest.TestCase):
         protect.assert_not_called()
         self.assertNotIn("exposure_protection", settings)
 
-    # Bandingkan request denoise saja dengan request yang menonaktifkannya.
-    #
-    # Noise dapat diproses tanpa tone/sharpening; nilai nol harus mempertahankan sumber.
+    # Bandingkan denoise saja dengan pengurangan noise yang dimatikan secara eksplisit.
     def test_manual_noise_only_and_explicit_off(self):
         gray = np.clip(np.random.default_rng(61).normal(120, 6, (64, 96)), 0, 255).round().astype(np.uint8)
         image = np.repeat(gray[:, :, None], 3, axis=2)
@@ -91,9 +82,8 @@ class PhotoFixTests(unittest.TestCase):
         self.assertTrue(settings["denoise"])
         self.assertLess(float(clean.std()), float(image.std()))
 
-    # Gabungkan exposure LIME/DUAL dengan parameter RL pilihan pengguna.
-    #
-    # Periksa parameter aktual dan pastikan unsharp masking tambahan tidak ikut ditumpuk.
+    # Periksa bahwa Manual dapat memakai LIME atau DUAL bersama pengaturan restorasi pilihan
+    # pengguna.
     def test_manual_lime_dual_and_custom_restoration(self):
         gray = np.tile(np.linspace(12, 65, 96).astype(np.uint8), (64, 1))
         image = np.repeat(gray[:, :, None], 3, axis=2)
@@ -110,9 +100,7 @@ class PhotoFixTests(unittest.TestCase):
             self.assertEqual(settings["deblur"]["strength"], 0.7)
             self.assertLessEqual(settings["deblur"]["iterations"], 16)
 
-    # Matikan kekuatan restorasi dan denoise pada setiap metode blur.
-    #
-    # Request tanpa koreksi lain harus identik, dengan metadata deblur tidak aktif.
+    # Bandingkan piksel hasil dengan sumber saat restorasi dan denoise dimatikan.
     def test_manual_disabled_restoration_with_noise_off_is_exact(self):
         image = np.random.default_rng(62).integers(0, 256, (32, 48, 3), dtype=np.uint8)
         for method in ("richardson-lucy", "wiener", "cls"):
@@ -122,9 +110,8 @@ class PhotoFixTests(unittest.TestCase):
             np.testing.assert_array_equal(result, image)
             self.assertIsNone(settings["deblur"])
 
-    # Jalankan Wiener/CLS dengan sigma, regularisasi, dan kekuatan eksplisit.
-    #
-    # Periksa metadata serta krominansi; kedua metode tidak melaporkan iterasi RL.
+    # Pastikan Wiener dan CLS menerima pengaturan Manual yang dipilih dan menjaga krominansi
+    # dalam toleransi tes.
     def test_manual_frequency_methods_keep_custom_parameters_and_chroma(self):
         image = np.full((64, 96, 3), (60, 90, 120), np.uint8)
         image[:, 48:] = (140, 170, 200)
@@ -144,9 +131,8 @@ class PhotoFixTests(unittest.TestCase):
             after = cv2.cvtColor(result, cv2.COLOR_BGR2YCrCb)
             np.testing.assert_allclose(after[:, :, 1:].astype(float), before[:, :, 1:].astype(float), atol=1)
 
-    # Jalankan tiga preset Auto pada fixture gelap yang sama.
-    #
-    # Pemetaan Gamma/LIME/DUAL dan perbedaan hasil diperiksa tanpa memeringkat kualitas.
+    # Kirim satu foto gelap ke tiga preset dan cek metode pencahayaan yang dipilih
+    # masing-masing.
     def test_dark_auto_uses_three_exposure_methods(self):
         gray = np.tile(np.linspace(8, 70, 96).astype(np.uint8), (64, 1))
         image = np.repeat(gray[:, :, None], 3, axis=2)
@@ -162,9 +148,8 @@ class PhotoFixTests(unittest.TestCase):
             self.assertGreater(float(np.abs(results[first].astype(float) - results[second]).mean()), 1)
         np.testing.assert_array_equal(image, original)
 
-    # Pantau pass denoise awal dan sesudah exposure.
-    #
-    # Pass kedua harus menerima hasil penerangan serta memakai batas h pascapenerangan.
+    # Periksa apakah ketiga hasil Auto pada gambar uji mencatat peredaman noise sesudah
+    # pencahayaan.
     def test_dark_auto_denoises_after_exposure_for_all_three_results(self):
         gray = np.clip(np.random.default_rng(41).normal(22, 2, (64, 96)), 0, 255).round().astype(np.uint8)
         image = np.repeat(gray[:, :, None], 3, axis=2)
@@ -176,9 +161,8 @@ class PhotoFixTests(unittest.TestCase):
             self.assertEqual(reduce.call_args_list[1].kwargs["max_h"], 16)
             self.assertTrue(settings["denoise_post"])
 
-    # Tambahkan noise pada pola berulang dengan acuan bersih.
-    #
-    # Periksa error terhadap acuan dan pemisahan intensitas pola agar denoise tidak sekadar meratakan gambar.
+    # Gunakan pola berulang dengan bintik tambahan untuk membandingkan gangguan dan detail
+    # terhadap pola acuan.
     def test_denoising_preserves_repeated_detail_and_reduces_error(self):
         clean = np.full((96, 128), 100.0)
         clean[:, (np.arange(128) // 4) % 2 == 1] = 150
@@ -189,9 +173,8 @@ class PhotoFixTests(unittest.TestCase):
         light = result[:, (np.arange(128) // 4) % 2 == 1].mean()
         self.assertGreater(float(light - dark), 40)
 
-    # Jalankan penajaman kuat pada batas dua intensitas.
-    #
-    # Periksa overshoot yang dibatasi dan area datar jauh dari tepi yang tetap.
+    # Gunakan batas gelap-terang untuk melihat apakah penajaman menambah garis terang atau gelap
+    # yang berlebihan.
     def test_sharpening_limits_halos_using_local_contrast(self):
         image = np.full((64, 96, 3), 90, np.uint8)
         image[:, 48:] = 160
@@ -203,9 +186,8 @@ class PhotoFixTests(unittest.TestCase):
         np.testing.assert_array_equal(result[:, :30], image[:, :30])
         np.testing.assert_array_equal(result[:, 66:], image[:, 66:])
 
-    # Tambahkan noise terpisah pada kanal krominansi.
-    #
-    # Periksa penurunan sebaran gangguan serta mean kanal dalam toleransi, dengan tone normal dipertahankan.
+    # Tambahkan bintik warna pada area rata untuk memeriksa peredaman warna tanpa pergeseran
+    # warna yang besar.
     def test_auto_reduces_chroma_noise_without_recoloring_flat_regions(self):
         rng = np.random.default_rng(32)
         color = np.full((96, 128, 3), 120, np.uint8)
@@ -226,9 +208,8 @@ class PhotoFixTests(unittest.TestCase):
                 self.assertLess(abs(float(after[:, :, channel].mean()) - float(before[:, :, channel].mean())), 1)
         np.testing.assert_array_equal(image, original)
 
-    # Uji beberapa brightness normal dan kontras cukup pada tiap preset.
-    #
-    # Gamma global harus netral dan stretching tidak diaktifkan hanya untuk memaksa perubahan.
+    # Gunakan foto dengan kecerahan dan kontras cukup untuk memeriksa bahwa Auto melewati
+    # koreksi tonal global.
     def test_auto_normal_brightness_and_contrast_skip_global_tone_corrections(self):
         for mean in (85, 91, 120, 185):
             image = np.full((64, 128, 3), mean - 40, np.uint8)
@@ -241,9 +222,8 @@ class PhotoFixTests(unittest.TestCase):
                 self.assertFalse(settings["stretch"], (mean, preset))
                 self.assertLess(abs(float(result.mean()) - mean), 1)
 
-    # Jalankan semua metode Auto pada input yang sama.
-    #
-    # Sigma harus sama antarkandidat; metadata membedakan solver dan pengaturan aktualnya.
+    # Periksa ketiga metode deblur Auto dan pastikan estimasi sigma tetap sama saat metodenya
+    # berbeda.
     def test_auto_blur_presets_use_different_methods_with_the_same_estimated_psf(self):
         gray = np.tile(np.linspace(30, 210, 160).astype(np.uint8), (80, 1))
         image = np.repeat(gray[:, :, None], 3, axis=2)
@@ -269,9 +249,8 @@ class PhotoFixTests(unittest.TestCase):
             self.assertEqual(result.shape, image.shape)
         self.assertEqual(sigmas, [sigmas[0]] * 3)
 
-    # Bandingkan komponen warna serta metadata service dan respons API.
-    #
-    # Decode JPG untuk memeriksa dimensi, bukan menuntut piksel JPEG identik dengan array sebelum encoding.
+    # Periksa perubahan warna pada restorasi serta metadata yang ikut dikirim bersama gambar
+    # unduhan.
     def test_auto_blur_preserves_chroma_and_download_metadata(self):
         image = np.full((80, 128, 3), (60, 90, 120), np.uint8)
         image[:, 64:] = (140, 170, 200)
@@ -300,9 +279,8 @@ class PhotoFixTests(unittest.TestCase):
                 self.assertEqual(decoded.shape, image.shape)
         np.testing.assert_array_equal(image, original)
 
-    # Uji nilai kontras di sekitar ambang pemeriksaan kualitas.
-    #
-    # Keputusan stretching harus konsisten dengan kategori kualitas yang digunakan Auto.
+    # Gunakan gambar di kedua sisi ambang kontras agar keputusan koreksi selaras dengan hasil
+    # analisis.
     def test_auto_contrast_correction_uses_the_quality_checker_boundary(self):
         for spread in (37, 38):
             image = np.full((64, 128, 3), 120 - spread, np.uint8)
@@ -311,9 +289,8 @@ class PhotoFixTests(unittest.TestCase):
             self.assertEqual(settings["stretch"], spread < 38)
             self.assertEqual(settings["gamma"], 1)
 
-    # Kirim request Manual netral tanpa koreksi aktif.
-    #
-    # Array service harus identik dengan asli; assertion ini mendahului kompresi JPEG pada route.
+    # Pastikan pengaturan Manual yang netral memberi piksel yang sama dengan sumber sebelum
+    # dikemas oleh API.
     def test_manual_neutral_preserves_original_exactly(self):
         image = np.random.default_rng(7).integers(0, 256, (48, 64, 3), dtype=np.uint8)
         result, settings = photo_fix(image, {"mode": "manual"})
@@ -323,9 +300,8 @@ class PhotoFixTests(unittest.TestCase):
         self.assertEqual(settings["brightness"], 0)
         self.assertEqual(settings["contrast"], 0)
 
-    # Uji nilai positif dan negatif pada brightness/contrast.
-    #
-    # Periksa arah perubahan serta nilai pengaturan yang dilaporkan.
+    # Uji arah positif dan negatif pada brightness dan kontras agar kedua slider terasa bekerja
+    # ke arah yang tepat.
     def test_manual_brightness_and_contrast_work_in_both_directions(self):
         gray = np.tile(np.arange(80, 177, dtype=np.uint8), (32, 1))
         image = np.repeat(gray[:, :, None], 3, axis=2)
@@ -343,9 +319,8 @@ class PhotoFixTests(unittest.TestCase):
             self.assertTrue(np.all(result == expected))
         np.testing.assert_array_equal(image, original)
 
-    # Uji arah transformasi intensitas dan perilaku endpoint.
-    #
-    # Pembanding sumber dipakai untuk memastikan percobaan tidak memodifikasi input.
+    # Periksa arah Gamma, efek Log, dan nilai ujung 0–255. Pastikan pemeriksaan tidak menemukan
+    # perubahan pada masukan.
     def test_gamma_and_log_direction_endpoints_and_no_mutation(self):
         image = np.repeat(np.arange(256, dtype=np.uint8)[None, :, None], 3, axis=2)
         original = image.copy()
@@ -361,9 +336,8 @@ class PhotoFixTests(unittest.TestCase):
             self.assertTrue(np.all(np.diff(result[0, :, 0].astype(int)) >= 0))
         np.testing.assert_array_equal(image, original)
 
-    # Gunakan fixture gelap, terang, dan intensitas ekstrem konstan.
-    #
-    # Periksa arah koreksi serta penanganan input yang tidak mempunyai rentang detail.
+    # Gunakan foto gelap, terang, dan datar untuk memeriksa cabang pencahayaan serta kasus tanpa
+    # variasi.
     def test_auto_adjusts_dark_and_bright_and_handles_flat_extremes(self):
         for value in (30, 220):
             result, settings = photo_fix(np.full((30, 40, 3), value, np.uint8), {})
@@ -374,9 +348,8 @@ class PhotoFixTests(unittest.TestCase):
             result, _ = photo_fix(image, {})
             np.testing.assert_array_equal(image, result)
 
-    # Bandingkan stretching pada rentang sempit dan input konstan.
-    #
-    # Rentang dapat diperluas, sedangkan kasus high=low harus aman tanpa pembagian nol.
+    # Uji stretching pada rentang sempit dan piksel seragam. Piksel seragam tidak memberi
+    # rentang yang bisa diperlebar.
     def test_stretch_low_contrast_and_flat_guard(self):
         gray = np.tile(np.arange(100, 151, dtype=np.uint8), (30, 1))
         image = np.repeat(gray[:, :, None], 3, axis=2)
@@ -387,9 +360,8 @@ class PhotoFixTests(unittest.TestCase):
         result, _ = photo_fix(flat, {"mode": "manual", "stretch": "true"})
         np.testing.assert_array_equal(flat, result)
 
-    # Berikan batas intensitas sebagai struktur yang dapat dipertegas.
-    #
-    # Periksa perubahan kontras tepi dan keluaran uint8 yang tetap dalam rentang.
+    # Periksa bahwa penajaman menambah beda intensitas di tepi tanpa membuat nilai keluar dari
+    # rentang gambar.
     def test_sharpen_increases_edge_contrast_without_overflow(self):
         image = np.full((40, 40, 3), 90, np.uint8)
         image[:, 20:] = 160
@@ -398,9 +370,8 @@ class PhotoFixTests(unittest.TestCase):
         self.assertGreater(int(result[20, 20, 0]), 160)
         self.assertEqual(result.dtype, np.uint8)
 
-    # Sisipkan highlight kecil pada citra gelap.
-    #
-    # Periksa agar koreksi tidak mengabaikan pembatas bagian terang pada fixture.
+    # Gunakan foto gelap dengan sedikit area terang untuk memeriksa apakah variasi di area
+    # tersebut masih terlihat setelah koreksi.
     def test_auto_dark_correction_preserves_sparse_highlight_detail(self):
         image = np.full((100, 100, 3), 45, np.uint8)
         image[20:80, 20:80] = 90
@@ -409,9 +380,7 @@ class PhotoFixTests(unittest.TestCase):
         self.assertFalse(settings["stretch"])
         self.assertGreater(int(result[46, 40, 0]) - int(result[30, 30, 0]), 40)
 
-    # Bandingkan radius dan kekuatan pada tepi lembut yang sama.
-    #
-    # Parameter harus memengaruhi penajaman dan tercatat pada metadata hasil.
+    # Ubah radius dan kekuatan satu per satu untuk melihat pengaruhnya pada tepi yang lembut.
     def test_manual_sharpen_radius_and_strength_affect_soft_edges(self):
         image = np.full((48, 96, 3), 90, np.uint8)
         image[:, 48:] = 160
@@ -427,9 +396,8 @@ class PhotoFixTests(unittest.TestCase):
         self.assertEqual(strong.dtype, np.uint8)
         np.testing.assert_array_equal(image, original)
 
-    # Gunakan input lembut yang memenuhi cabang restorasi Auto.
-    #
-    # Periksa efek restorasi dan sumber yang tidak berubah untuk percobaan berikutnya.
+    # Periksa perubahan hasil pada input buram dan bandingkan foto masukan dengan salinan
+    # sebelum proses.
     def test_auto_restores_soft_input_without_mutating_original(self):
         gray = np.tile(np.linspace(80, 120, 128).astype(np.uint8), (64, 1))
         image = np.repeat(gray[:, :, None], 3, axis=2)
@@ -441,9 +409,8 @@ class PhotoFixTests(unittest.TestCase):
         self.assertEqual(result.dtype, np.uint8)
         np.testing.assert_array_equal(image, original)
 
-    # Gabungkan noise dengan struktur tepi dan variasikan amount.
-    #
-    # Periksa penahanan gangguan tanpa menghilangkan seluruh efek penajaman pada tepi.
+    # Periksa apakah penajaman Manual tetap menegaskan tepi ketika gambar juga memiliki bintik
+    # noise.
     def test_manual_sharpen_limits_noise_while_preserving_edges(self):
         gray = np.full((96, 128), 90.0)
         gray[:, 64:] = 160
@@ -460,9 +427,8 @@ class PhotoFixTests(unittest.TestCase):
             self.assertEqual(settings["sharpen"], amount)
         np.testing.assert_array_equal(image, original)
 
-    # Buat gambar hampir konstan dengan variasi yang didominasi noise.
-    #
-    # Stretching tidak boleh memperbesar rentang tersebut sebagai detail yang bermakna.
+    # Pastikan Auto tidak memperlebar perbedaan kecil pada foto hampir polos ketika perbedaannya
+    # didominasi noise.
     def test_auto_does_not_stretch_noise_in_a_nearly_uniform_photo(self):
         gray = np.random.default_rng(22).normal(120, 6, (96, 128)).round().astype(np.uint8)
         image = np.repeat(gray[:, :, None], 3, axis=2)
@@ -471,9 +437,7 @@ class PhotoFixTests(unittest.TestCase):
         self.assertLess(float(result.std()), float(image.std()))
         self.assertLess(abs(float(result.mean()) - 120), 2)
 
-    # Bandingkan request netral dengan koreksi brightness pada input noisy.
-    #
-    # Periksa perilaku kompatibilitas jalur netral dan denoise pada jalur koreksi.
+    # Pastikan koreksi terang dapat diikuti denoise, dan bandingkan dengan pengaturan netral.
     def test_manual_brightness_also_reduces_noise_and_neutral_stays_exact(self):
         gray = np.random.default_rng(23).normal(120, 6, (96, 128)).round().astype(np.uint8)
         image = np.repeat(gray[:, :, None], 3, axis=2)
@@ -483,26 +447,13 @@ class PhotoFixTests(unittest.TestCase):
         self.assertGreater(float(result.mean()), float(image.mean()))
         self.assertLess(float(result.std()), float(image.std()))
 
-    # Decode kembali biner respons dan baca header JSON; gambar dan metadata dikirim melalui bagian HTTP berbeda.
-    # Kirim multipart melalui test client dengan pilihan valid dan tidak valid.
-    #
-    # Periksa status HTTP, format biner, metadata, decoding hasil, serta penolakan batas/NaN/infinity.
+    # Periksa respons JPG, metadata pengaturan, dan pesan API untuk nilai Manual yang tidak sah.
     def test_api_binary_download_settings_and_validation(self):
         client = create_app().test_client()
         ok, encoded = cv2.imencode(".png", np.full((32, 48, 3), 40, np.uint8))
         self.assertTrue(ok)
 
-        # Kirim satu request PhotoFix dengan fixture encoded yang sedang aktif.
-        #
-        # Args:
-        #     options: Dictionary parameter request untuk digabung dengan field image.
-        #
-        # Returns:
-        #     Respons test client Flask yang dapat dibaca status, header, dan body-nya.
-        #
-        # Notes:
-        #     Closure memakai client dan encoded dari test induk. BytesIO baru dibuat
-        #     setiap request karena stream upload sebelumnya dapat sudah dikonsumsi/ditutup.
+        # Kirim gambar dan pengaturan Manual Fix ke API untuk memeriksa kasus yang ditolak.
         def post(options):
             return client.post("/api/photo-fix", data={"image": (io.BytesIO(encoded.tobytes()), "photo.png"), **options})
 

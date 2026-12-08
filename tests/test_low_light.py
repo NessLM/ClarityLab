@@ -6,15 +6,11 @@ import numpy as np
 from app.services.low_light import enhance_low_light, protect_auto_exposure, protect_manual_exposure, _refine_illumination
 
 
-# Periksa exposure, iluminasi, dan perlindungan tonal pada fixture terkendali.
-#
-# Fixture dikonstruksi oleh test; hasilnya tidak mewakili semua foto pengguna.
-# Skenario dan assertion perlu dijalankan sebelum dapat dilaporkan lulus.
+# Gunakan gambar buatan untuk membandingkan koreksi cahaya, perlindungan tonal, dan perubahan
+# warna.
 class LowLightTests(unittest.TestCase):
-    # Variasikan satu kontrol sambil menahan yang lain untuk memisahkan efek bayangan dan highlight.
-    # Buat patch hitam, bayangan, nada tengah, dan highlight.
-    #
-    # Ubah satu kontrol setiap kali; nonaktif harus identik dan efek parsial berada di antara pembanding.
+    # Bandingkan proteksi nol, bayangan saja, dan highlight saja untuk memastikan kedua slider
+    # bekerja terpisah.
     def test_manual_protection_zero_is_exact_and_controls_are_independent(self):
         gray = np.tile(np.array([0, 12, 100, 210, 255], np.uint8), (32, 1))
         source = np.repeat(gray[:, :, None], 3, axis=2)
@@ -35,10 +31,8 @@ class LowLightTests(unittest.TestCase):
         np.testing.assert_array_equal(source, original)
         np.testing.assert_array_equal(enhanced, candidate)
 
-    # Bukti yang diharapkan hanya untuk fixture ini; tidak membuktikan foto botol asli identik.
-    # Gunakan scene gelap dengan highlight kecil yang tidak cukup memicu proteksi Auto.
-    #
-    # Kandidat exposure lama harus diteruskan persis; ini belum membuktikan foto botol asli terjaga.
+    # Pastikan foto gelap merata tetap memakai kandidat koreksi jika tidak ada alasan untuk
+    # menahan penerangan.
     def test_uniform_underexposure_keeps_the_existing_exposure_results(self):
         image = np.full((64, 96, 3), (40, 60, 80), np.uint8)
         image[20:48, 32:60] = (10, 20, 30)
@@ -50,9 +44,8 @@ class LowLightTests(unittest.TestCase):
             self.assertFalse(settings["applied"])
             self.assertEqual(settings["strength"], 0)
 
-    # Buat siluet, nada tengah, dan bagian terang yang jelas pada fixture.
-    #
-    # Periksa pengangkatan shadow/highlight yang tertahan serta informasi nada tengah yang masih dibuka.
+    # Buat adegan gelap dengan bayangan pekat dan area terang agar efek perlindungan terlihat
+    # pada kedua ujung intensitas.
     def test_dark_high_contrast_scene_preserves_deep_shadows_and_highlights(self):
         gray = np.full((64, 96), 70, np.uint8)
         gray[:, :48] = 12
@@ -76,10 +69,8 @@ class LowLightTests(unittest.TestCase):
             np.testing.assert_array_equal(enhanced, candidate)
         np.testing.assert_array_equal(image, original)
 
-    # Rasio kanal memeriksa gain warna bersama; bukan penilaian perseptual seluruh warna pada foto nyata.
-    # Gunakan patch warna dengan perbandingan kanal yang diketahui.
-    #
-    # Gain bersama diharapkan menjaga rasio dalam toleransi pembulatan dan tidak mengangkat hitam nol.
+    # Periksa apakah gain bersama mempertahankan rasio warna yang diharapkan dan membuat piksel
+    # hitam tetap hitam.
     def test_exposure_protection_keeps_rgb_ratios_and_black_pixels(self):
         image = np.full((64, 96, 3), (30, 60, 90), np.uint8)
         image[:, :48] = 8
@@ -93,9 +84,8 @@ class LowLightTests(unittest.TestCase):
         np.testing.assert_allclose(patch[:, :, 1], 2 * patch[:, :, 0], atol=2)
         np.testing.assert_allclose(patch[:, :, 2], 3 * patch[:, :, 0], atol=2)
 
-    # Pisahkan original bergangguan dari source yang sudah dibersihkan.
-    #
-    # Original hanya boleh memengaruhi statistik risiko, bukan mengembalikan piksel noise ke hasil.
+    # Pisahkan foto berisik untuk statistik dari gambar yang sudah dibersihkan agar proteksi
+    # tidak membawa kembali bintik lama.
     def test_protection_uses_denoised_source_without_reintroducing_original_noise(self):
         image = np.full((64, 96, 3), 70, np.uint8)
         image[:, :48] = 12
@@ -107,18 +97,15 @@ class LowLightTests(unittest.TestCase):
         self.assertTrue(settings["applied"])
         np.testing.assert_array_equal(result, source)
 
-    # Bandingkan dua gamma iluminasi pada citra gelap yang sama.
-    #
-    # Gamma lebih tinggi pada konvensi implementasi ini diharapkan menghasilkan penerangan lebih kuat.
+    # Ubah gamma iluminasi pada gambar yang sama untuk memeriksa arah perubahan pada LIME.
     def test_illumination_gamma_controls_lime_strength(self):
         image = np.full((48, 64, 3), 30, np.uint8)
         mild = enhance_low_light(image, "lime", illumination_gamma=0.4)
         strong = enhance_low_light(image, "lime", illumination_gamma=0.8)
         self.assertGreater(float(strong.mean()), float(mild.mean()))
 
-    # Buat dua wilayah iluminasi dengan batas terang-gelap.
-    #
-    # Peta harus tetap finite, berukuran sama, serta mempertahankan urutan pencahayaan wilayah.
+    # Periksa apakah peta cahaya tetap berisi angka valid dan menjaga perbedaan di batas
+    # terang-gelap.
     def test_illumination_is_finite_and_retains_a_light_boundary(self):
         image = np.full((64, 96, 3), 0.08, np.float32)
         image[:, 48:] = 0.55
@@ -127,9 +114,8 @@ class LowLightTests(unittest.TestCase):
         self.assertTrue(np.isfinite(illumination).all())
         self.assertGreater(float(illumination[:, 70:].mean()), float(illumination[:, :26].mean()))
 
-    # Jalankan Gamma, LIME, dan DUAL pada gradien gelap sintetis.
-    #
-    # Periksa kenaikan intensitas, perbedaan kandidat, tipe data, dan sumber yang tidak berubah.
+    # Jalankan tiga metode pada adegan gelap yang sama dan periksa apakah ketiganya menerangkan
+    # dengan hasil berbeda.
     def test_three_methods_brighten_a_dark_scene_with_distinct_outputs(self):
         gray = np.tile(np.linspace(8, 65, 96).astype(np.uint8), (64, 1))
         image = np.repeat(gray[:, :, None], 3, axis=2)
@@ -143,9 +129,8 @@ class LowLightTests(unittest.TestCase):
             self.assertGreater(float(np.abs(results[first].astype(float) - results[second]).mean()), 1)
         np.testing.assert_array_equal(image, original)
 
-    # Gunakan ukuran sangat kecil, hitam total, dan titik highlight.
-    #
-    # Periksa bentuk, nilai finite, serta perlakuan hitam total tanpa asumsi detail dapat diciptakan.
+    # Gunakan gambar hitam, gambar kecil, dan highlight sempit untuk memeriksa pembagian dan
+    # batas nilai piksel.
     def test_black_small_images_and_sparse_highlights_do_not_overflow(self):
         for shape in ((1, 1, 3), (2, 7, 3), (24, 32, 3)):
             for method in ("gamma", "lime", "dual"):
@@ -158,9 +143,8 @@ class LowLightTests(unittest.TestCase):
                 self.assertEqual(result.dtype, np.uint8)
                 self.assertTrue(np.isfinite(result).all())
 
-    # Jalankan ketiga metode exposure pada patch warna berasio diketahui.
-    #
-    # Periksa penerangan dan proporsi kanal dalam toleransi pembulatan, bukan seluruh persepsi warna.
+    # Bandingkan rasio kanal warna sebelum dan sesudah LIME pada area yang tidak mencapai batas
+    # terang.
     def test_lime_preserves_channel_ratios_without_clipping(self):
         image = np.full((48, 64, 3), (10, 20, 30), np.uint8)
         for method in ("gamma", "lime", "dual"):

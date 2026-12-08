@@ -10,6 +10,8 @@
     <title>ClarityLab — Kenali kualitas gambarmu</title>
     <link rel="icon" href="/assets/logo.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/css/style.css" />
+    {# Urutan modul penting. Editor menyiapkan window.claritylab sebelum analisis, alat, dan upload
+       menggunakannya. -#}
     <script src="/js/editor.js" defer></script>
     <script src="/js/quality.js" defer></script>
     <script src="/js/photo-fix.js" defer></script>
@@ -37,6 +39,8 @@
     </header>
     <main id="main" tabindex="-1">
       <p id="uploadError" class="upload-error" role="alert" hidden></p>
+      {# Tentukan tampilan awal dari URL. Setelah halaman terbuka, editor.js bisa berpindah antara Beranda
+         dan Editor tanpa reload. -#}
       {% if request.path == '/editor' %}
       <section id="homeView" aria-labelledby="homeTitle" hidden>
       {% else %}
@@ -55,6 +59,7 @@
             </p>
             <a class="text-link" href="#howItWorks">Kenali cara kerjanya</a>
           </div>
+          {# Area upload di Beranda. Tombol data-upload dan area seret ditangani oleh upload.js. -#}
           <div class="upload-panel drop-zone">
             <svg
               class="upload-symbol"
@@ -153,11 +158,14 @@
           </div>
         </section>
       </section>
+      {# Sertakan Editor di dokumen yang sama agar foto dan hasil tetap ada saat berpindah tampilan. -#}
       {% include '_editor.html' %}
     </main>
     <footer class="site-footer page-width">
       <a class="brand" href="/" data-view="home">Clarity<span>Lab</span></a>
     </footer>
+    {# Satu input file dipakai oleh tombol di Beranda dan Editor. upload.js juga menaruh status pemilihan di
+       fileStatus. -#}
     <input
       id="imageInput"
       class="visually-hidden"

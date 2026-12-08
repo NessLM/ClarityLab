@@ -1,3 +1,5 @@
+{# Jika URL awalnya /editor, tampilkan ruang kerja. Di Beranda, editor.js dapat membukanya setelah foto
+   dipilih. -#}
 {% if request.path == '/editor' %}
 <section id="editorView" class="editor page-width" aria-labelledby="editorTitle">
 {% else %}
@@ -15,6 +17,7 @@
         <h2 id="previewTitle">Preview gambar</h2>
         <span id="previewKind" class="tag neutral">Asli</span>
       </div>
+      {# Preview dimulai dari keadaan kosong. upload.js membuka panel Sebelum setelah foto kerja siap. -#}
       <div id="previewStage" class="preview-stage">
         <div id="emptyPreview" class="empty-preview">
           <svg viewBox="0 0 48 48" fill="none" aria-hidden="true">
@@ -35,6 +38,8 @@
           <figcaption>Sebelum · Asli</figcaption>
           <img id="imagePreview" alt="Gambar asli yang diunggah" hidden />
         </figure>
+        {# Panel hasil pertama dipakai semua alat. Saat Auto Fix, JavaScript juga membuka dua panel tambahan
+           dan pilihan kandidat. -#}
         <figure id="afterPane" hidden>
           <figcaption id="afterLabel">Sesudah</figcaption>
           <img id="resultPreview" alt="Hasil pengolahan gambar" />
@@ -64,6 +69,7 @@
         <span id="fileName">Belum ada gambar</span
         ><span id="imageDetails"></span>
       </div>
+      {# Tampilkan pesan proses, ringkasan pengaturan server, dan tautan ke gambar hasil yang sudah diterima. -#}
       <div class="result-actions">
         <p id="photoFixStatus" class="analysis-status" role="status"></p>
         <p id="appliedSettings" class="analysis-note" hidden></p>
@@ -72,6 +78,7 @@
         >
       </div>
     </section>
+    {# quality.js mengisi panel dengan kecerahan, kontras, ketajaman, dan saran untuk foto sebelum koreksi. -#}
     <aside class="analysis-panel" aria-labelledby="analysisTitle">
       <div class="panel-heading">
         <h2 id="analysisTitle">Pemeriksaan kualitas</h2>
@@ -123,6 +130,7 @@
       </div>
     </aside>
   </div>
+  {# PhotoFix memakai foto kerja yang sedang aktif. Kontrol dibuka oleh JavaScript setelah gambar siap. -#}
   <section class="photo-fix" aria-labelledby="photoFixTitle">
     <div class="photo-fix-intro">
       <h2 id="photoFixTitle">PhotoFix</h2>
@@ -131,6 +139,7 @@
     <div class="photo-fix-workspace">
       <fieldset id="photoFixControls" disabled>
         <legend class="visually-hidden">Pengaturan PhotoFix</legend>
+        {# Auto meminta tiga kandidat. Pengguna membandingkannya dan memilih hasil yang akan diunduh. -#}
         <div class="auto-fix-row">
           <div>
             <h3>Auto Fix</h3>
@@ -144,6 +153,8 @@
         </div>
         <details class="manual-fix">
           <summary>Manual Fix</summary>
+          {# Manual baru mengirim nilai kontrol saat tombol Terapkan ditekan. Template menyimpan pilihan awal
+             dan batas slider. -#}
           <form id="manualFixForm">
             <div class="manual-fields">
               <label for="intensityMethod"
@@ -184,6 +195,8 @@
                 <input id="contrastInput" type="range" min="-100" max="100" step="1" value="0" aria-describedby="contrastHelp" />
                 <span id="contrastHelp" class="field-help">Negatif mengurangi kontras, positif menambah. 0 = netral.</span>
               </label>
+              {# Kedua perlindungan ditampilkan sebagai persen. photo-fix.js mengubahnya ke skala 0–1 saat
+                 dikirim ke API. -#}
               <label for="shadowProtectionInput">
                 Perlindungan bayangan <output id="shadowProtectionOutput" for="shadowProtectionInput">0%</output>
                 <input id="shadowProtectionInput" type="range" min="0" max="100" step="5" value="0" aria-describedby="shadowProtectionHelp" />
@@ -194,6 +207,8 @@
                 <input id="highlightProtectionInput" type="range" min="0" max="100" step="5" value="0" aria-describedby="highlightProtectionHelp" />
                 <span id="highlightProtectionHelp" class="field-help">Nilai tinggi menahan perubahan pencahayaan pada area terang. 0% = nonaktif.</span>
               </label>
+              {# Pilihan metode menentukan kontrol yang ditampilkan: radius untuk sharpening, iterasi untuk
+                 Richardson–Lucy, dan regularisasi untuk Wiener atau CLS. -#}
               <label for="restorationMethod">
                 Metode penajaman
                 <select id="restorationMethod">
@@ -247,6 +262,7 @@
                 ><input id="stretchInput" type="checkbox" />Contrast
                 stretching</label
               >
+              {# Aktifkan slider kekuatan dan opsi setelah penerangan hanya ketika pengurangan noise dipilih. -#}
               <label class="checkbox-field" for="denoiseEnabled">
                 <input id="denoiseEnabled" type="checkbox" />Kurangi noise
               </label>
@@ -274,6 +290,7 @@
       </fieldset>
     </div>
   </section>
+  {# DocuClear menerima pilihan grayscale atau hitam-putih adaptif. Hasil muncul di panel preview yang sama. -#}
   <section class="photo-fix" aria-labelledby="docuClearTitle">
     <div class="photo-fix-intro">
       <h2 id="docuClearTitle">DocuClear</h2>
@@ -314,6 +331,7 @@
       </fieldset>
     </div>
   </section>
+  {# StencilMaker mengirim ambang dan pilihan Negative. Panel yang sama menampilkan satu hasil PNG. -#}
   <section class="photo-fix" aria-labelledby="stencilTitle">
     <div class="photo-fix-intro">
       <h2 id="stencilTitle">StencilMaker</h2>

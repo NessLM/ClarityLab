@@ -8,23 +8,9 @@ from config import Config
 ALLOWED_EXTENSIONS = {"jpg", "jpeg", "png"}
 
 
-# Validasi upload di server lalu decode menjadi array warna OpenCV.
-#
-# Args:
-#     upload: FileStorage dari request.files; stream dibaca dari posisi saat ini.
-#
-# Returns:
-#     ndarray BGR uint8 (H, W, 3), sisi maksimal 3072 dan total maksimal 4.194.304 piksel.
-#
-# Raises:
-#     ValueError: Upload/nama kosong, ekstensi tidak didukung, file kosong,
-#         melebihi 4 MiB, gagal decode, atau dimensi melebihi batas.
-#
-# Notes:
-#     Membaca maksimal batas+1 byte agar file terlalu besar dapat diketahui
-#     tanpa membaca seluruh stream. Ekstensi saja tidak membuktikan isi valid.
-#     IMREAD_COLOR menghasilkan tiga kanal; transparansi asli tidak dipertahankan.
-#     Fungsi mengonsumsi stream dan tidak menyimpan file ke disk.
+# Periksa bahwa upload berisi JPG atau PNG yang bisa dibuka. Tolak file melewati 4 MiB, 3072
+# piksel pada sisi terpanjang, atau 4.194.304 piksel secara total.
+# Kembalikan array warna BGR 8-bit untuk OpenCV. Decoder tidak mempertahankan transparansi.
 def read_uploaded_image(upload):
     if upload is None or not upload.filename:
         raise ValueError("Silakan pilih gambar terlebih dahulu.")
@@ -34,6 +20,8 @@ def read_uploaded_image(upload):
     if extension not in ALLOWED_EXTENSIONS:
         raise ValueError("Format harus JPG, JPEG, atau PNG.")
 
+    # Baca paling banyak satu byte di atas batas. Byte tambahan cukup untuk mengenali file yang
+    # terlalu besar.
     file_bytes = upload.stream.read(Config.MAX_IMAGE_BYTES + 1)
 
     if len(file_bytes) > Config.MAX_IMAGE_BYTES:
@@ -42,6 +30,8 @@ def read_uploaded_image(upload):
     if not file_bytes:
         raise ValueError("File gambar kosong.")
 
+    # Nama file saja tidak memastikan isinya gambar. Coba buka dengan OpenCV sebelum memakai
+    # dimensinya.
     array = np.frombuffer(file_bytes, dtype=np.uint8)
     image = cv2.imdecode(array, cv2.IMREAD_COLOR)
 

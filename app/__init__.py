@@ -4,15 +4,8 @@ from flask import Flask
 from config import Config
 
 
-# Buat aplikasi Flask baru dengan konfigurasi, aset, halaman, dan API.
-#
-# Returns:
-#     Objek Flask yang siap dipakai server lokal, entry point hosting, atau test client.
-#
-# Notes:
-#     Tidak menjalankan app.run dan tidak memproses gambar saat dibuat. Import
-#     blueprint dilakukan setelah instance/config tersedia. Setiap pemanggilan
-#     menghasilkan instance tersendiri, sehingga tests dapat memiliki client baru.
+# Rakit aplikasi Flask untuk server lokal, hosting, dan tes.
+# Setiap pemanggilan membuat aplikasi baru dengan konfigurasi, halaman, dan API yang sama.
 def create_app():
     # template_folder mencari HTML; static_folder melayani CSS/JS/logo dari public, bukan memproses foto.
     app = Flask(

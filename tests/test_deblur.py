@@ -7,15 +7,9 @@ import numpy as np
 from app.services.deblur import deblur_luminance, estimate_blur_sigma, frequency_deblur
 
 
-# Periksa kontrak dan pembatas numerik solver pada tepi/noise sintetis.
-#
-# Fixture dikonstruksi oleh test; hasilnya tidak mewakili semua foto pengguna.
-# Skenario dan assertion perlu dijalankan sebelum dapat dilaporkan lulus.
+# Gunakan tepi dan blur buatan agar lebar blur serta gambar pembandingnya diketahui.
 class DeblurTests(unittest.TestCase):
-    # Sigma pembuat blur diketahui; toleransi memeriksa taksiran pada tepi vertikal/diagonal sederhana.
-    # Buat tepi vertikal/diagonal lalu terapkan blur Gaussian dengan sigma diketahui.
-    #
-    # Estimator diharapkan mengikuti perubahan lebar blur dalam toleransi fixture, tanpa memutasi input.
+    # Gunakan tepi dengan lebar blur berbeda untuk memeriksa apakah taksiran sigma ikut berubah.
     def test_edge_spread_adapts_sigma_to_different_blur_widths(self):
         for diagonal in (False, True):
             yy, xx = np.indices((128, 160))
@@ -34,18 +28,16 @@ class DeblurTests(unittest.TestCase):
             self.assertLess(estimates[0], estimates[1])
             self.assertLess(estimates[1], estimates[2])
 
-    # Gunakan gambar polos atau terlalu kecil untuk estimasi profil tepi.
-    #
-    # Sigma cadangan dan sumber fallback harus tercatat ketika informasi tidak memadai.
+    # Periksa nilai cadangan saat foto terlalu kecil atau tidak memiliki cukup profil tepi yang
+    # bisa dipercaya.
     def test_edge_spread_falls_back_without_sufficient_reliable_edges(self):
         for image in (np.zeros((64, 96), np.uint8), np.full((20, 20), 120, np.uint8)):
             sigma, metadata = estimate_blur_sigma(image, 0)
             self.assertEqual(sigma, 1.5)
             self.assertEqual(metadata["source"], "fallback")
 
-    # Bandingkan restorasi Wiener/CLS dengan tepi tajam sintetis yang diketahui.
-    #
-    # Error acuan, dimensi, dtype, mean, dan perbedaan hasil diperiksa pada fixture ini saja.
+    # Buat blur dengan kernel yang diketahui. Bandingkan hasil Wiener dan CLS dengan citra tajam
+    # acuan sambil memeriksa ukuran dan rata-rata intensitas.
     def test_frequency_methods_restore_a_known_blur_and_keep_shape_and_mean(self):
         sharp = np.full((81, 127), 65, np.uint8)
         sharp[:, 63:] = 195
@@ -65,9 +57,8 @@ class DeblurTests(unittest.TestCase):
         self.assertFalse(np.array_equal(*results))
         np.testing.assert_array_equal(blurred, original)
 
-    # Variasikan koefisien regularisasi dan nonaktifkan kekuatan restorasi.
-    #
-    # Efek nol harus identik dengan sumber; koefisien berbeda perlu memengaruhi hasil fixture.
+    # Ubah regularisasi dan kekuatan secara terpisah untuk melihat apakah keduanya memengaruhi
+    # hasil.
     def test_frequency_regularization_and_strength_are_effective(self):
         image = np.full((64, 96), 65, np.uint8)
         image[:, 48:] = 195
@@ -83,9 +74,8 @@ class DeblurTests(unittest.TestCase):
                 results.append(result)
             self.assertFalse(np.array_equal(*results))
 
-    # Gunakan tepi dekat batas, noise sintetis, dan citra polos/kecil.
-    #
-    # Periksa pembatas overshoot, gangguan, dan kondisi solver yang harus dilewati.
+    # Periksa daerah datar, tepi, dan batas gambar agar restorasi tidak memperparah bintik atau
+    # menciptakan garis terang berlebihan.
     def test_frequency_noise_halos_borders_and_flat_fields_are_guarded(self):
         image = np.full((64, 96), 80, np.uint8)
         image[:, :16] = 180
@@ -104,9 +94,8 @@ class DeblurTests(unittest.TestCase):
                 np.testing.assert_array_equal(result, flat)
                 self.assertIsNone(coefficient)
 
-    # Bandingkan kekuatan RL nol, parsial, dan penuh pada input yang sama.
-    #
-    # Efek parsial diharapkan lebih dekat ke input daripada efek penuh.
+    # Bandingkan kekuatan nol, sebagian, dan penuh pada gambar yang sama agar peran slider mudah
+    # terlihat.
     def test_restoration_strength_can_disable_or_blend_the_effect(self):
         image = np.full((64, 96), 65, np.uint8)
         image[:, 48:] = 195
@@ -118,10 +107,8 @@ class DeblurTests(unittest.TestCase):
         self.assertEqual(steps, 0)
         self.assertLess(float(np.abs(partial.astype(float) - image).mean()), float(np.abs(full.astype(float) - image).mean()))
 
-    # Acuan tajam diketahui: blur buatan dapat dibandingkan ke acuan memakai error kuadrat.
-    # Buramkan tepi acuan dengan PSF diketahui sebelum menjalankan RL.
-    #
-    # MSE terhadap acuan diharapkan menurun; ini bukan pengukuran foto pengguna tanpa acuan.
+    # Buramkan tepi buatan, lalu ukur apakah Richardson–Lucy membawanya lebih dekat ke tepi
+    # acuan.
     def test_known_gaussian_blur_moves_closer_to_the_sharp_edge(self):
         sharp = np.full((80, 128), 65, np.uint8)
         sharp[:, 64:] = 195
@@ -134,10 +121,8 @@ class DeblurTests(unittest.TestCase):
         self.assertLess(abs(float(result.mean()) - float(blurred.mean())), 1)
         np.testing.assert_array_equal(blurred, original)
 
-    # Menguji sensitivitas solver terhadap sigma; bukan berarti tiga kandidat Auto kini hanya berbeda sigma.
-    # Jalankan solver RL yang sama dengan beberapa sigma.
-    #
-    # Mengukur sensitivitas PSF; tiga hasil Auto saat ini menggunakan tiga metode berbeda.
+    # Pakai tiga sigma pada foto buram yang sama untuk memeriksa pengaruh lebar PSF terhadap
+    # hasil.
     def test_three_psfs_produce_different_restorations(self):
         sharp = np.full((64, 96), 65, np.uint8)
         sharp[:, 48:] = 195
@@ -146,9 +131,8 @@ class DeblurTests(unittest.TestCase):
         for first, second in ((0, 1), (0, 2), (1, 2)):
             self.assertFalse(np.array_equal(results[first], results[second]))
 
-    # Uji gambar konstan, ukuran kecil, dan noise sintetis.
-    #
-    # Solver perlu melewati input tidak informatif dan menahan amplifikasi noise.
+    # Gunakan gambar datar, kecil, dan berbintik untuk memeriksa kondisi saat koreksi perlu
+    # dilewati atau dibatasi.
     def test_flat_fields_tiny_images_and_noise_are_guarded(self):
         for shape in ((1, 1), (2, 9), (32, 48)):
             for value in (0, 120, 255):
@@ -162,9 +146,8 @@ class DeblurTests(unittest.TestCase):
         self.assertEqual(result.dtype, np.uint8)
         self.assertLessEqual(float(result.std()), 1.3 * float(noisy.std()))
 
-    # Letakkan tepi di sisi gambar dengan bagian jauh yang konstan.
-    #
-    # Periksa rentang halo dan pastikan detail tepi tidak muncul di sisi berlawanan.
+    # Letakkan tepi dekat batas gambar untuk memeriksa halo dan memastikan koreksi tidak muncul
+    # di sisi seberang.
     def test_halos_are_bounded_and_a_border_does_not_wrap(self):
         image = np.full((64, 96), 80, np.uint8)
         image[:, :16] = 180

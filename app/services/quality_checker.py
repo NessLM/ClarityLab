@@ -3,21 +3,10 @@ import cv2
 import numpy as np
 
 
-# Ukur kualitas awal dari grayscale dan beri status berdasarkan ambang proyek.
-#
-# Args:
-#     image: ndarray BGR uint8 (H, W, 3) yang telah melalui validasi upload.
-#
-# Returns:
-#     Dictionary brightness/contrast/sharpness, masing-masing value dan status.
-#     Nilai ditampilkan dengan pembulatan dua desimal; status memakai nilai sebelum pembulatan.
-#
-# Notes:
-#     Mean mengukur terang rata-rata, standar deviasi mengukur sebaran intensitas,
-#     dan variansi Laplacian mengukur variasi respons tepi. Threshold adalah
-#     heuristik ClarityLab, bukan standar universal atau penilaian estetika.
-#     Noise bisa menaikkan Laplacian; gambar minim tekstur bisa mendapat skor rendah.
-#     Tidak mengubah image dan tidak menjalankan koreksi otomatis.
+# Ukur terang, kontras, dan respons tepi dari gambar grayscale. Hasilnya berisi angka dan status
+# yang ditampilkan di Editor.
+# Status memakai angka sebelum pembulatan. Ambangnya aturan ClarityLab, dan noise atau minimnya
+# tekstur dapat memengaruhi skor.
 def analyze_quality(image):
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
 
