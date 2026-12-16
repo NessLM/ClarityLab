@@ -35,6 +35,7 @@ class AppFlowTests(unittest.TestCase):
                 self.assertIn(marker, response.data)
             html = response.get_data(as_text=True)
             self.assertIn('<details id="analysisPanel" class="analysis-panel" open>', html)
+            self.assertIn('<summary class="analysis-summary"><a href="/editor" data-view="editor">Image Quality Check</a></summary>', html)
             view = path.removeprefix("/") or "home"
             if view != "editor":
                 self.assertIn(f'href="{path}" data-view="{view}" aria-current="page"', html)
