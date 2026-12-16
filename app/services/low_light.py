@@ -1,4 +1,4 @@
-# Adaptasi LIME/DUAL; rujukan dan atribusi ada di THIRD_PARTY_NOTICES.md.
+# Rujukan dan atribusi adaptasi LIME/DUAL ada di THIRD_PARTY_NOTICES.md.
 
 import cv2
 import numpy as np

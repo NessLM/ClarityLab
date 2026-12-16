@@ -2,7 +2,7 @@
 #
 # Auto menentukan koreksi dari analisis gambar, Manual menerima pengaturan pengguna.
 # Keduanya mengembalikan pasangan (gambar BGR uint8, metadata pengaturan aktual).
-# Panduan membaca fungsi dan parameter: docs/PHOTOFIX.md.
+# Alur penggunaan dan parameter API PhotoFix ada di README.md.
 
 import math
 

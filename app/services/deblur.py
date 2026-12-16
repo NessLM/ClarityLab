@@ -4,7 +4,7 @@
 # PSF menjelaskan penyebaran satu titik cahaya; sigma menentukan lebar sebaran.
 # Auto menaksir lebar Gaussian dari profil tepi; Manual memakai sigma pilihan pengguna.
 # Penaksiran ini tetap terbatas pada model Gaussian, bukan blur sebenarnya yang diketahui.
-# Penjelasan alur dan rumus: docs/PHOTOFIX.md.
+# Rujukan metode ada di bagian Referensi teknis pada README.md.
 
 import math
 
