@@ -25,13 +25,22 @@ class AppFlowTests(unittest.TestCase):
         self.assertTrue(ok)
         return io.BytesIO(encoded.tobytes())
 
-    # Pastikan Beranda dan Editor memuat penanda halaman dan aset yang diperlukan.
+    # Alamat alat harus langsung menampilkan panel yang sesuai, termasuk saat JS belum berjalan.
     def test_pages_share_app_and_assets(self):
-        for path in ("/", "/editor"):
+        panels = {"photofix", "docuclear", "stencilmaker"}
+        for path in ("/", "/editor", "/photofix", "/docuclear", "/stencilmaker"):
             response = self.client.get(path)
             self.assertEqual(response.status_code, 200)
             for marker in (b'id="homeView"', b'id="editorView"', b'/js/quality.js'):
                 self.assertIn(marker, response.data)
+            html = response.get_data(as_text=True)
+            self.assertIn('<details id="analysisPanel" class="analysis-panel" open>', html)
+            view = path.removeprefix("/") or "home"
+            if view != "editor":
+                self.assertIn(f'href="{path}" data-view="{view}" aria-current="page"', html)
+            for panel in panels:
+                hidden = " hidden" if panel != view else ""
+                self.assertRegex(html, rf'id="{panel}Panel"[^>]*?aria-labelledby="{panel}Settings"{hidden}>')
         for path in ("/css/style.css", "/js/editor.js", "/js/upload.js", "/js/quality.js", "/assets/logo.svg"):
             with self.client.get(path) as response:
                 self.assertEqual(response.status_code, 200)

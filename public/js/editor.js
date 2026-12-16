@@ -1,25 +1,42 @@
 // Editor mengatur navigasi dan menyimpan foto kerja yang dipakai modul lain.
 "use strict";
+const workspaceViews = ["editor", "photofix", "docuclear", "stencilmaker"];
+let workspaceView;
+
 // Simpan foto kerja dan alamat preview di memori agar keduanya tetap tersedia saat berpindah halaman.
 window.claritylab = {
+    view: "home",
     file: null,
     previewUrl: null,
-    // Tampilkan Beranda atau Editor, sesuaikan judul halaman, lalu pindahkan fokus bila diperlukan.
+    // Semua alamat alat memakai satu dokumen. Hanya judul dan panel milik halaman aktif yang tampil.
     showView(view, push = false, focus = true) {
-        const editor = view === "editor";
-        document.getElementById("homeView").hidden = editor;
-        document.getElementById("editorView").hidden = !editor;
+        const home = view === "home";
+        const heading = document.getElementById(view + "Title");
+        this.view = view;
+        document.getElementById("homeView").hidden = !home;
+        document.getElementById("editorView").hidden = home;
+        if (!home && workspaceView !== view) {
+            // Bersihkan hasil atau proses alat sebelumnya tanpa mengubah foto atau nilai kontrol.
+            this.clearProcessing?.();
+            workspaceView = view;
+            for (const name of workspaceViews) {
+                document.getElementById(name + "Heading").hidden = name !== view;
+                if (name !== "editor") document.getElementById(name + "Panel").hidden = name !== view;
+            }
+            document.getElementById("editorTools").hidden = view !== "editor";
+            document.getElementById("toolSettingsJump").hidden = view === "editor";
+        }
         // Tandai tautan halaman aktif agar pembaca layar tahu posisi pengguna.
         document.querySelectorAll("nav [data-view]").forEach(link => {
             if (link.dataset.view === view) link.setAttribute("aria-current", "page");
             else link.removeAttribute("aria-current");
         });
-        document.title = editor ? "Editor — ClarityLab" : "ClarityLab — Kenali kualitas gambarmu";
-        const path = editor ? "/editor" : "/";
+        document.title = home ? "ClarityLab — Kenali kualitas gambarmu" : heading.textContent + " — ClarityLab";
+        const path = home ? "/" : "/" + view;
         // Perbarui URL tanpa reload supaya foto yang sudah dipilih tetap tersedia.
         if (push && location.pathname !== path) history.pushState({view}, "", path);
         if (focus) {
-            document.getElementById(editor ? "editorTitle" : "homeTitle").focus();
+            heading.focus({preventScroll: true});
             window.scrollTo(0, 0);
         }
     }
@@ -33,9 +50,16 @@ document.querySelectorAll("[data-view]").forEach(link => {
         window.claritylab.showView(link.dataset.view, true);
     });
 });
-// Saat pengguna menekan Kembali atau Maju, pakai URL yang sudah dipilih browser.
-window.addEventListener("popstate", () => {
-    window.claritylab.showView(location.pathname === "/editor" ? "editor" : "home");
+// Di layar sempit, pengguna bisa melompati deretan preview dan langsung mengatur alat.
+document.getElementById("toolSettingsJump").addEventListener("click", () => {
+    const settings = document.getElementById(window.claritylab.view + "Settings");
+    settings.focus({preventScroll: true});
+    settings.scrollIntoView({block: "start"});
 });
-// Saat pertama dibuka, tampilkan bagian sesuai URL tanpa mengubah riwayat atau merebut fokus.
-window.claritylab.showView(location.pathname === "/editor" ? "editor" : "home", false, false);
+// Alamat pada kunjungan langsung dan riwayat browser memakai aturan yang sama.
+function viewFromPath() {
+    const path = location.pathname.slice(1);
+    return workspaceViews.includes(path) ? path : "home";
+}
+window.addEventListener("popstate", () => window.claritylab.showView(viewFromPath()));
+window.claritylab.showView(viewFromPath(), false, false);

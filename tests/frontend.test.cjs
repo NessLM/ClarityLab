@@ -6,7 +6,7 @@ const fs = require("node:fs");
 
 // Siapkan pengujian frontend dengan elemen halaman, jaringan, dan decoder gambar tiruan. Skenario di bawah
 // menguji koordinasi JavaScript tanpa menjalankan server atau browser.
-function app() {
+function app(path = "/") {
     const nodes = new Map();
     // Buat elemen tiruan dengan properti yang dibaca aplikasi. Simpan handler agar tes bisa memicu klik atau
     // perubahan input.
@@ -47,14 +47,15 @@ function app() {
     }
     // Simpan elemen per ID agar modul yang berbeda melihat keadaan elemen yang sama.
     const get = id => {if (!nodes.has(id)) nodes.set(id, element()); return nodes.get(id);};
-    const navigation = ["home", "editor"].map(view => Object.assign(element(), {dataset: {view}}));
+    const navigation = ["home", "photofix", "docuclear", "stencilmaker"]
+        .map(view => Object.assign(element(), {dataset: {view}}));
     const uploads = [element()];
     const zones = [element()];
     // requests merekam Promise yang belum diselesaikan, revoked merekam pelepasan URL, windowEvents menyimpan handler.
     const requests = [], revoked = [], windowEvents = {};
     const context = {
         console, Intl, AbortController, setTimeout, clearTimeout,
-        location: {pathname: "/"},
+        location: {pathname: path},
         history: {pushState(state, title, path) {context.location.pathname = path;}},
         document: {
             getElementById: get, querySelector: get,
@@ -126,8 +127,42 @@ function app() {
             photoSuccess(index, {mode: "auto", method, gamma: method === "gamma" ? 2 : 1, stretch: false, sharpen: 0.4, radius: 1.3, denoise: true, denoise_post: true});
         }
     };
-    return {context, get, requests, revoked, upload, success, photoSuccess, autoSuccess, windowEvents};
+    return {context, get, requests, revoked, upload, success, photoSuccess, autoSuccess, windowEvents, navigation};
 }
+
+// Unggah dari alamat alat, lalu pastikan navbar dan riwayat memakai file kerja yang sama.
+test("tool routes share the uploaded photo and cancel results when switching tools", async () => {
+    const a = app("/photofix");
+    assert.equal(a.get("photofixPanel").hidden, false);
+    assert.equal(a.get("docuclearPanel").hidden, true);
+    await a.upload();
+    assert.equal(a.context.location.pathname, "/photofix");
+    const file = a.context.claritylab.file;
+    a.success(0);
+    await new Promise(setImmediate);
+    a.get("brightnessInput").value = "35";
+    a.get("autoFix").events.click();
+    a.navigation.find(link => link.dataset.view === "docuclear").events.click({button: 0, preventDefault() {}});
+    assert.equal(a.context.location.pathname, "/docuclear");
+    assert.equal(a.get("docuclearPanel").hidden, false);
+    assert.equal(a.get("photofixPanel").hidden, true);
+    assert.equal(a.get("analysisPanel").hidden, false);
+    assert.equal(a.get("qualityReport").hidden, false);
+    assert.equal(a.get("brightnessValue").textContent, "40");
+    assert.equal(a.requests.filter(request => request.url === "/api/quality").length, 1);
+    assert.equal(a.get("downloadResult").hidden, true);
+    assert.ok(a.requests.slice(1).every(request => request.options.signal.aborted));
+    assert.equal(a.context.claritylab.file, file);
+    assert.equal(a.get("imagePreview").src, "blob:photo.png");
+    a.get("docuClearForm").events.submit({preventDefault() {}});
+    assert.equal(a.requests.at(-1).options.body.values.image, file);
+    a.context.location.pathname = "/photofix";
+    a.windowEvents.popstate();
+    assert.equal(a.get("photofixPanel").hidden, false);
+    assert.equal(a.get("brightnessInput").value, "35");
+    assert.equal(a.context.claritylab.file, file);
+    await new Promise(setImmediate);
+});
 
 // Periksa alur memilih foto, membaca analisis, pindah halaman, dan memilih ulang foto yang sama.
 test("upload, preview, analysis, navigation, refresh and same-file reselect", async () => {

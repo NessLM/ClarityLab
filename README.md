@@ -13,9 +13,9 @@ ClarityLab adalah aplikasi web untuk menganalisis kualitas gambar, memperbaiki f
 | DocuClear | Memperjelas dokumen dalam mode grayscale atau hitam-putih adaptif, dengan pengurangan noise opsional. |
 | StencilMaker | Membuat citra hitam-putih dengan satu ambang 0–255 dan opsi membalik warnanya. |
 
-Pilih atau tarik gambar ke Beranda atau Editor. Setelah preview dan analisis muncul, jalankan salah satu alat dan bandingkan hasilnya dengan gambar sebelum koreksi. PhotoFix menghasilkan JPG. DocuClear dan StencilMaker menghasilkan PNG. **Reset ke asli** menghapus hasil dan mengembalikan pengaturan alat ke nilai awal.
+Unggah gambar dari Beranda untuk melihat pemeriksaan kualitas di `/editor`, atau buka **PhotoFix**, **DocuClear**, atau **StencilMaker** langsung dari navbar. Setiap halaman alat menampilkan preview, pengaturan, unduhan, dan pemeriksaan kualitas foto sebelum koreksi. PhotoFix menghasilkan JPG. DocuClear dan StencilMaker menghasilkan PNG. **Reset ke asli** mengembalikan pengaturan alat yang sedang dibuka ke nilai awal.
 
-Browser menerima JPG, JPEG, dan PNG hingga **10 MB**. Bila perlu, browser menyiapkan salinan kerja JPG yang muat dalam batas API **4 MiB**, dengan sisi terpanjang **3072 piksel** dan total maksimal **4.194.304 piksel**. Preview sebelum koreksi, analisis, dan setiap percobaan menggunakan masukan yang sama. Berpindah antara Beranda dan Editor mempertahankan sesi di browser. Memuat ulang halaman mengosongkan sesi.
+Browser menerima JPG, JPEG, dan PNG hingga **10 MB**. Bila perlu, browser menyiapkan salinan kerja JPG yang muat dalam batas API **4 MiB**, dengan sisi terpanjang **3072 piksel** dan total maksimal **4.194.304 piksel**. Saat berpindah alat di tab yang sama, foto kerja dan pengaturan alat tetap tersedia, dan preview kembali ke foto sebelum koreksi. Memuat ulang halaman mengosongkan sesi.
 
 ### PhotoFix
 

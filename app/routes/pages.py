@@ -8,11 +8,14 @@ pages_bp = Blueprint("pages", __name__)
 # Tampilkan halaman utama. Pemilihan gambar dan pengolahannya ditangani oleh JavaScript dan API.
 @pages_bp.route("/")
 def home():
-    return render_template("index.html")
+    return render_template("index.html", view="home")
 
 
-# Buka dokumen yang sama dengan Editor sebagai tampilan awal. Memuat ulang halaman tidak
-# mengembalikan foto yang sebelumnya hanya ada di memori browser.
-@pages_bp.route("/editor")
-def editor():
-    return render_template("editor.html")
+# Setiap alamat bisa dibuka langsung. Dokumen bersama membuat perpindahan lewat navbar
+# tetap bisa memakai foto yang sudah tersimpan di memori browser.
+@pages_bp.route("/editor", defaults={"view": "editor"})
+@pages_bp.route("/photofix", defaults={"view": "photofix"})
+@pages_bp.route("/docuclear", defaults={"view": "docuclear"})
+@pages_bp.route("/stencilmaker", defaults={"view": "stencilmaker"})
+def editor(view):
+    return render_template("editor.html", view=view)

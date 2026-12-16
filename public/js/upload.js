@@ -95,14 +95,15 @@
             preview.hidden = false;
             document.getElementById("beforePane").hidden = false;
             document.getElementById("emptyPreview").hidden = true;
+            document.getElementById("workspaceActions").hidden = false;
             document.getElementById("fileName").textContent = file.name;
             document.getElementById("imageDetails").textContent =
                 prepared.width + " × " + prepared.height + " px · " +
                 new Intl.NumberFormat("id-ID", {maximumFractionDigits: 2}).format(prepared.file.size / 1_000_000) + " MB" +
                 (resized ? " · Disesuaikan" : "");
-            // 5. Buka Editor dan mulai analisis pada foto kerja yang sama dengan preview.
-            state.showView("editor", true);
-            fileStatus.textContent = "Gambar dibuka di Editor.";
+            // 5. Dari Beranda, lanjut ke pemeriksaan kualitas. Unggahan di alat tetap di halaman itu.
+            if (state.view === "home") state.showView("editor", true);
+            fileStatus.textContent = "Gambar siap digunakan.";
             state.analyze();
         } catch (problem) {
             if (current !== selection) return;
@@ -128,7 +129,7 @@
         input.value = "";
         upload(file);
     });
-    // Pakai jalur upload yang sama ketika pengguna menarik foto ke Beranda atau Editor.
+    // Pakai jalur upload yang sama ketika pengguna menarik foto ke Beranda atau ruang kerja.
     document.querySelectorAll(".drop-zone").forEach(zone => {
         // Event drag juga muncul pada anak elemen; depth menjaga highlight zona tidak berkedip saat melintasinya.
         let depth = 0;

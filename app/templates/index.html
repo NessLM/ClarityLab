@@ -1,4 +1,10 @@
 <!doctype html>
+{% set tools = {
+  'photofix': ('PhotoFix', 'Sesuaikan pencahayaan, kontras, dan ketajaman foto.'),
+  'docuclear': ('DocuClear', 'Perjelas tulisan pada foto dokumen dan catatan.'),
+  'stencilmaker': ('StencilMaker', 'Ubah gambar menjadi stensil hitam-putih.')
+} -%}
+{% set editor_title = 'Ruang kerja gambar' -%}
 <html lang="id">
   <head>
     <meta charset="UTF-8" />
@@ -7,7 +13,7 @@
       name="description"
       content="Periksa kecerahan, kontras, dan ketajaman gambarmu secara otomatis dengan ClarityLab."
     />
-    <title>ClarityLab — Kenali kualitas gambarmu</title>
+    <title>{% if view == 'home' %}ClarityLab — Kenali kualitas gambarmu{% else %}{{ tools[view][0] if view in tools else editor_title }} — ClarityLab{% endif %}</title>
     <link rel="icon" href="/assets/logo.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/css/style.css" />
     {# Urutan modul penting. Editor menyiapkan window.claritylab sebelum analisis, alat, dan upload
@@ -33,19 +39,16 @@
         />Clarity<span>Lab</span></a
       >
       <nav aria-label="Navigasi utama">
-        <a href="/" data-view="home">Beranda</a
-        ><a href="/editor" data-view="editor">Editor</a>
+        <a href="/" data-view="home"{% if view == 'home' %} aria-current="page"{% endif %}>Beranda</a>
+        {% for key, (title, _) in tools.items() %}
+        <a href="/{{ key }}" data-view="{{ key }}"{% if view == key %} aria-current="page"{% endif %}>{{ title }}</a>
+        {% endfor %}
       </nav>
     </header>
     <main id="main" tabindex="-1">
       <p id="uploadError" class="upload-error" role="alert" hidden></p>
-      {# Tentukan tampilan awal dari URL. Setelah halaman terbuka, editor.js bisa berpindah antara Beranda
-         dan Editor tanpa reload. -#}
-      {% if request.path == '/editor' %}
-      <section id="homeView" aria-labelledby="homeTitle" hidden>
-      {% else %}
-      <section id="homeView" aria-labelledby="homeTitle">
-      {% endif %}
+      {# Flask memilih tampilan awal. Setelah itu editor.js dapat mengganti alamat tanpa memuat ulang. -#}
+      <section id="homeView" aria-labelledby="homeTitle"{% if view != 'home' %} hidden{% endif %}>
         <div class="hero page-width">
           <div class="hero-copy">
             <h1 id="homeTitle" tabindex="-1">
@@ -91,7 +94,7 @@
           <div class="feature-list">
             <article class="feature available">
               <div>
-                <h3>Image Quality Check</h3>
+                <h3><a href="/editor" data-view="editor">Image Quality Check</a></h3>
                 <p>
                   Periksa kecerahan, kontras, dan indikasi blur untuk mengetahui
                   penyesuaian yang dibutuhkan.
@@ -103,7 +106,7 @@
             </article>
             <article class="feature available">
               <div>
-                <h3>PhotoFix</h3>
+                <h3><a href="/photofix" data-view="photofix">PhotoFix</a></h3>
                 <p>
                   Sesuaikan pencahayaan, kontras, dan ketajaman foto secara
                   otomatis atau manual.
@@ -112,7 +115,7 @@
             </article>
             <article class="feature available">
               <div>
-                <h3>DocuClear</h3>
+                <h3><a href="/docuclear" data-view="docuclear">DocuClear</a></h3>
                 <p>
                   Perjelas tulisan pada foto dokumen dengan grayscale atau
                   hitam-putih adaptif.
@@ -121,7 +124,7 @@
             </article>
             <article class="feature available">
               <div>
-                <h3>StencilMaker</h3>
+                <h3><a href="/stencilmaker" data-view="stencilmaker">StencilMaker</a></h3>
                 <p>
                   Buat stencil hitam-putih dengan pengaturan threshold dan efek
                   negatif.
@@ -158,7 +161,7 @@
           </div>
         </section>
       </section>
-      {# Sertakan Editor di dokumen yang sama agar foto dan hasil tetap ada saat berpindah tampilan. -#}
+      {# Semua alat berbagi satu preview dan file kerja ketika pengguna berpindah tanpa reload. -#}
       {% include '_editor.html' %}
     </main>
     <footer class="site-footer page-width">

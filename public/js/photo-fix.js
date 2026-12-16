@@ -156,9 +156,17 @@
         get("thresholdOutput").textContent = number.format(Number(get("thresholdInput").value));
     }
 
-    // Kembalikan semua form dan hasil ke keadaan awal ketika pengguna menekan Reset atau mengganti foto.
-    window.claritylab.resetProcessing = () => {
+    // Navigasi antaralat membersihkan preview tanpa mengatur ulang pilihan pengguna.
+    function clearProcessing() {
         clearResult();
+        status.dataset.state = "idle";
+        status.textContent = "";
+    }
+    window.claritylab.clearProcessing = clearProcessing;
+
+    // Foto baru mengembalikan semua form ke nilai awal agar pengaturan lama tidak ikut terbawa.
+    window.claritylab.resetProcessing = () => {
+        clearProcessing();
         form.reset();
         documentForm.reset();
         stencilForm.reset();
@@ -166,8 +174,6 @@
         get("photoFixControls").disabled = !window.claritylab.file;
         get("docuClearControls").disabled = !window.claritylab.file;
         get("stencilControls").disabled = !window.claritylab.file;
-        status.dataset.state = "idle";
-        status.textContent = window.claritylab.file ? "Gambar siap." : "";
     };
 
     // Jalankan alat dari foto sebelum koreksi sampai hasil siap. Auto menunggu tiga kandidat, sedangkan alat
@@ -352,8 +358,14 @@
         status.dataset.state = "idle";
         status.textContent = "Pengaturan berubah. Buat stencil lagi.";
     });
-    // Ketiga tombol reset berbagi handler agar state preview dan pengaturan semua alat tetap sinkron.
-    get("resetFix").addEventListener("click", window.claritylab.resetProcessing);
-    get("resetDocument").addEventListener("click", window.claritylab.resetProcessing);
-    get("resetStencil").addEventListener("click", window.claritylab.resetProcessing);
+    // Reset hanya berlaku untuk alat yang dibuka. Pengaturan alat lain tetap bisa dipakai lagi.
+    for (const [button, controls] of [
+        ["resetFix", form], ["resetDocument", documentForm], ["resetStencil", stencilForm]
+    ]) {
+        get(button).addEventListener("click", () => {
+            clearProcessing();
+            controls.reset();
+            updateControls();
+        });
+    }
 })();
